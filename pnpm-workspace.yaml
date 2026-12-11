@@ -1,0 +1,15 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Não instalar peers opcionais automaticamente (evita o uWebSockets.js vindo do GitHub, via @colyseus/*)
+autoInstallPeers: false
+
+onlyBuiltDependencies:
+  - "@prisma/engines"
+  - prisma
+  - esbuild
+
+ignoredBuiltDependencies:
+  - sharp
+  - unrs-resolver

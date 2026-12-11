@@ -1,0 +1,29 @@
+{
+  "name": "@maka/game-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "build": "tsup",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "bots": "tsx --env-file-if-exists=.env scripts/bots.ts"
+  },
+  "dependencies": {
+    "@colyseus/core": "^0.18.30",
+    "@colyseus/schema": "^5.0.8",
+    "@colyseus/sdk": "^0.18.10",
+    "@colyseus/ws-transport": "^0.18.0",
+    "@maka/shared": "workspace:*",
+    "express": "^5.3.0",
+    "jose": "^6.3.1",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "tsup": "^8.5.0",
+    "tsx": "^4.21.0",
+    "vitest": "^5.1.2"
+  }
+}

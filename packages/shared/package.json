@@ -1,0 +1,21 @@
+{
+  "name": "@maka/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/server/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "jose": "^6.3.1",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}
