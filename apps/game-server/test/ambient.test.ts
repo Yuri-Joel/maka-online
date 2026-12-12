@@ -168,7 +168,7 @@ describe("figurantes", () => {
     tick();
     const x = ped.x;
     const z = ped.z;
-    world.events.push({ attackerId: "A", targetId: "B", kind: "kick", damage: 15, blocked: false, lifeLost: false, eliminated: false, x, z });
+    world.events.push({ attackerId: "A", targetId: "B", kind: "punch_l", damage: 7, blocked: false, lifeLost: false, eliminated: false, x, z });
     tick();
     expect(ped.anim).toBe("run");
     for (let i = 0; i < 40; i++) tick();

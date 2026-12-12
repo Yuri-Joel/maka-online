@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { SQUAD_ORDERS, SQUAD_ORDER_LABEL, type SquadOrder } from "@maka/shared";
 import { FistIcon, RotatePhoneIcon } from "@/components/icons/MakaIcons";
 
 interface MobileControlsProps {
   onMoveVector: (dx: number, dz: number) => void;
   onPunch: () => void;
-  onKick?: () => void;
   onGrab?: () => void;
   /** true enquanto o botão de guarda está premido */
   onBlock?: (down: boolean) => void;
@@ -14,9 +14,34 @@ interface MobileControlsProps {
   onUse?: () => void;
   /** destaca o botão de água (zungueira perto ou garrafa na mão) */
   useHighlighted?: boolean;
+  /** atirar: true ao premir (começa a carregar), false ao largar (atira) */
+  onThrow?: (down: boolean) => void;
+  /** tem alguma coisa para atirar */
+  canThrow?: boolean;
+  /** trocar o objecto activo com o guardado (R) */
+  onSwap?: () => void;
+  /** botão de soco premido/largado (a AK dispara enquanto estiver premido) */
+  onFire?: (down: boolean) => void;
+  /** arma de fogo com balas na mão: o botão de soco passa a DISPARA */
+  gunLoaded?: boolean;
+  /** esquadrões: ordens ao esquadrão (Segue-me, Ataca, Defende) */
+  onOrder?: (order: SquadOrder) => void;
 }
 
-export function MobileControls({ onMoveVector, onPunch, onKick, onGrab, onBlock, onUse, useHighlighted }: MobileControlsProps) {
+export function MobileControls({
+  onMoveVector,
+  onPunch,
+  onGrab,
+  onBlock,
+  onUse,
+  useHighlighted,
+  onThrow,
+  canThrow,
+  onSwap,
+  onFire,
+  gunLoaded,
+  onOrder,
+}: MobileControlsProps) {
   const zoneRef = useRef<HTMLDivElement>(null);
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [isPortrait, setIsPortrait] = useState(false);
@@ -116,11 +141,28 @@ export function MobileControls({ onMoveVector, onPunch, onKick, onGrab, onBlock,
         aria-label="Joystick de movimento"
       />
 
-      {/* Botões de acção (direita): soco grande, e à volta pontapé, agarrar e guarda */}
+      {/* Esquadrões: três botões pequenos com as ordens, por cima dos botões de acção */}
+      {onOrder && (
+        <div className="fixed bottom-56 right-4 z-20 flex select-none gap-1.5">
+          {SQUAD_ORDERS.map((o, i) => (
+            <button
+              key={o}
+              type="button"
+              onTouchStart={(e) => {
+                e.preventDefault();
+                onOrder(o);
+              }}
+              onClick={() => onOrder(o)}
+              className="rounded-lg border-2 border-candongueiro-white/70 bg-candongueiro-navy/85 px-2 py-1 text-[10px] font-extrabold uppercase tracking-wide text-candongueiro-white active:scale-95"
+            >
+              {i + 1} {SQUAD_ORDER_LABEL[o]}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Botões de acção (direita): soco grande, e à volta agarrar, guarda, água e atirar */}
       <div className="fixed bottom-6 right-6 z-20 select-none">
-        {onKick && (
-          <ActionButton label="PÉ" ariaLabel="Dar pontapé" className="absolute -left-20 bottom-0" onPress={onKick} />
-        )}
         {onGrab && (
           <ActionButton label="AGARRA" ariaLabel="Agarrar e projectar" className="absolute -top-20 right-0" onPress={onGrab} />
         )}
@@ -140,6 +182,42 @@ export function MobileControls({ onMoveVector, onPunch, onKick, onGrab, onBlock,
             }`}
           >
             ÁGUA
+          </button>
+        )}
+        {onThrow && (
+          <button
+            type="button"
+            aria-label="Atirar: premir para carregar, largar para atirar"
+            onTouchStart={(e) => {
+              e.preventDefault();
+              onThrow(true);
+            }}
+            onTouchEnd={() => onThrow(false)}
+            onTouchCancel={() => onThrow(false)}
+            onMouseDown={() => onThrow(true)}
+            onMouseUp={() => onThrow(false)}
+            onMouseLeave={() => onThrow(false)}
+            className={`absolute -left-36 -top-12 flex h-14 w-14 items-center justify-center rounded-full border-4 font-display text-[10px] tracking-wider shadow-xl transition active:scale-95 ${
+              canThrow
+                ? "border-candongueiro-white bg-orange-500 text-white"
+                : "border-candongueiro-white/40 bg-orange-950/70 text-orange-200/50"
+            }`}
+          >
+            ATIRAR
+          </button>
+        )}
+        {onSwap && (
+          <button
+            type="button"
+            aria-label="Trocar o objecto da mão com o guardado"
+            onTouchStart={(e) => {
+              e.preventDefault();
+              onSwap();
+            }}
+            onMouseDown={onSwap}
+            className="absolute -left-52 top-4 flex h-11 w-11 items-center justify-center rounded-full border-2 border-candongueiro-white/70 bg-stone-800/85 font-display text-[9px] tracking-wider text-white shadow-xl transition active:scale-95"
+          >
+            TROCA
           </button>
         )}
         {onBlock && (
@@ -165,13 +243,16 @@ export function MobileControls({ onMoveVector, onPunch, onKick, onGrab, onBlock,
           onTouchStart={(e) => {
             e.preventDefault();
             onPunch();
+            onFire?.(true);
           }}
+          onTouchEnd={() => onFire?.(false)}
+          onTouchCancel={() => onFire?.(false)}
           onClick={onPunch}
-          aria-label="Dar soco"
+          aria-label={gunLoaded ? "Disparar" : "Dar soco"}
           className="flex h-20 w-20 flex-col items-center justify-center rounded-full border-4 border-candongueiro-white bg-accent-red text-white shadow-2xl transition active:scale-95"
         >
           <FistIcon className="h-8 w-8" />
-          <span className="font-display text-xs tracking-wider">SOCO</span>
+          <span className="font-display text-xs tracking-wider">{gunLoaded ? "DISPARA" : "SOCO"}</span>
         </button>
       </div>
     </>

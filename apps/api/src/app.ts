@@ -1,11 +1,28 @@
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
-import { AUTH_COOKIE, GuestAuthBodySchema, UpdateMeBodySchema, type MeResponse, type TicketResponse } from "@maka/shared";
+import websocket from "@fastify/websocket";
+import {
+  AUTH_COOKIE,
+  GuestAuthBodySchema,
+  UpdateAvatarBodySchema,
+  UpdateMeBodySchema,
+  encodeLook,
+  lockedParts,
+  levelFromXp,
+  nicknameKey,
+  nicknameProblem,
+  type MeResponse,
+  type NicknameCheckResponse,
+  type TicketResponse,
+} from "@maka/shared";
 import { signPlayerToken, verifyPlayerToken } from "@maka/shared/server";
 import { z } from "zod";
 import type { Env } from "./env";
-import { randomGuestNickname, toPublic, type PlayerRecord, type PlayerRepo } from "./players";
+import { registerFriends, type FriendRepo } from "./friends";
+import type { PresenceStore } from "./presence";
+import { registerRankings, type StatsRepo } from "./rankings";
+import { NICKNAME_TAKEN, avatarOf, randomGuestNickname, toPublic, type PlayerRecord, type PlayerRepo } from "./players";
 
 const TOKEN_MAX_AGE_S = 60 * 60 * 24 * 30; // 30 dias
 const TICKET_MAX_AGE_S = 120;
@@ -13,10 +30,15 @@ const TICKET_MAX_AGE_S = 120;
 export interface AppDeps {
   env: Pick<Env, "NODE_ENV" | "JWT_SECRET" | "WEB_ORIGIN" | "COOKIE_DOMAIN">;
   players: PlayerRepo;
+  friends: FriendRepo;
+  presence: PresenceStore;
+  stats: StatsRepo;
   logger?: boolean;
+  /** relógio (os testes dos rankings da semana trocam-no) */
+  now?: () => Date;
 }
 
-export async function buildApp({ env, players, logger = true }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ env, players, friends, presence, stats, logger = true, now }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger, trustProxy: true });
 
   await app.register(cookie);
@@ -25,7 +47,14 @@ export async function buildApp({ env, players, logger = true }: AppDeps): Promis
     // em dev aceita também a rede local (testar no telemóvel pelo IP do computador, porta 3000)
     origin: (origin, cb) => cb(null, !origin || allowed.includes(origin) || (env.NODE_ENV === "development" && isLanDevOrigin(origin))),
     credentials: true,
+    // o @fastify/cors 11 só deixa GET/HEAD/POST por omissão: sem isto o browser bloqueia PATCH /me (mudar o nome),
+    // PUT /me/avatar e /me/province e os DELETE dos amigos (o preflight falha e o pedido nem sai)
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
+
+  await app.register(websocket);
+  await registerFriends(app, { friends, presence, readClaims });
+  await registerRankings(app, { stats, players, secret: env.JWT_SECRET, readClaims, now });
 
   app.get("/health", async () => ({ ok: true }));
 
@@ -35,7 +64,17 @@ export async function buildApp({ env, players, logger = true }: AppDeps): Promis
     if (!body.success) {
       return reply.code(400).send({ error: "invalid_body", issues: z.flattenError(body.error) });
     }
-    const player = await players.createGuest(body.data.nickname ?? randomGuestNickname());
+    let player: PlayerRecord | typeof NICKNAME_TAKEN;
+    if (body.data.nickname) {
+      player = await players.createGuest(body.data.nickname, nicknameKey(body.data.nickname));
+      if (player === NICKNAME_TAKEN) return reply.code(409).send({ error: "nickname_taken" });
+    } else {
+      // nome ao calhas: tenta outro se já existir
+      do {
+        const name = randomGuestNickname();
+        player = await players.createGuest(name, nicknameKey(name));
+      } while (player === NICKNAME_TAKEN);
+    }
     await issueCookie(reply, player);
     const res: MeResponse = { player: toPublic(player) };
     return reply.code(201).send(res);
@@ -57,9 +96,38 @@ export async function buildApp({ env, players, logger = true }: AppDeps): Promis
     if (!body.success) {
       return reply.code(400).send({ error: "invalid_body", issues: z.flattenError(body.error) });
     }
-    const player = await players.updateNickname(claims.sub, body.data.nickname);
+    const player = await players.updateNickname(claims.sub, body.data.nickname, nicknameKey(body.data.nickname));
+    if (player === NICKNAME_TAKEN) return reply.code(409).send({ error: "nickname_taken" });
     if (!player) return reply.code(401).send({ error: "unauthorized" });
     await issueCookie(reply, player);
+    const res: MeResponse = { player: toPublic(player) };
+    return res;
+  });
+
+  /** O nome pode ser usado? (regras + se já é de outro jogador; o próprio pode manter o seu) */
+  app.get("/nicknames/check", async (req) => {
+    const name = String((req.query as { name?: unknown }).name ?? "");
+    const problem = nicknameProblem(name);
+    if (problem) return { ok: false, reason: problem } satisfies NicknameCheckResponse;
+    const claims = await readClaims(req);
+    const taken = await players.isNicknameTaken(nicknameKey(name), claims?.sub);
+    return (taken ? { ok: false, reason: "taken" } : { ok: true }) satisfies NicknameCheckResponse;
+  });
+
+  /** Guarda a aparência. Cada opção tem de existir (schema) e estar desbloqueada no nível do jogador. */
+  app.put("/me/avatar", async (req, reply) => {
+    const claims = await readClaims(req);
+    if (!claims) return reply.code(401).send({ error: "unauthorized" });
+    const body = UpdateAvatarBodySchema.safeParse(req.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: "invalid_body", issues: z.flattenError(body.error) });
+    }
+    const current = await players.findById(claims.sub);
+    if (!current) return reply.code(401).send({ error: "unauthorized" });
+    const locked = lockedParts(body.data.avatar, levelFromXp(current.xp));
+    if (locked.length) return reply.code(403).send({ error: "locked", parts: locked });
+    const player = await players.setAvatar(claims.sub, body.data.avatar);
+    if (!player) return reply.code(401).send({ error: "unauthorized" });
     const res: MeResponse = { player: toPublic(player) };
     return res;
   });
@@ -70,9 +138,21 @@ export async function buildApp({ env, players, logger = true }: AppDeps): Promis
    */
   app.post("/auth/ticket", async (req, reply) => {
     const claims = await readClaims(req);
-    if (!claims) return reply.code(401).send({ error: "unauthorized" });
+    const player = claims ? await players.findById(claims.sub) : null;
+    if (!player) return reply.code(401).send({ error: "unauthorized" });
+    // o nome e a aparência vêm da base de dados (o cookie pode ser antigo)
     const res: TicketResponse = {
-      token: await signPlayerToken(claims, env.JWT_SECRET, TICKET_MAX_AGE_S),
+      token: await signPlayerToken(
+        {
+          sub: player.id,
+          nickname: player.nickname,
+          guest: player.isGuest,
+          look: encodeLook(avatarOf(player)),
+          level: levelFromXp(player.xp),
+        },
+        env.JWT_SECRET,
+        TICKET_MAX_AGE_S,
+      ),
       expiresInS: TICKET_MAX_AGE_S,
     };
     return res;

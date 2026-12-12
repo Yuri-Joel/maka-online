@@ -1,10 +1,13 @@
 import { MAP_BOUNDS, SPAWN_POINTS, WATER_QUEUE_OBSTACLES } from "../constants";
-import type { MapDef } from "./types";
+import { TEST_ARENA_ID, type MapDef } from "./types";
 
-/** O protótipo: fila da água, 40 × 30 m. Sem carros nem figurantes. */
+/**
+ * O antigo protótipo (fila da água, 40 × 30 m), já fora do jogo: só a arena dos testes e o mapa por omissão
+ * das funções do motor. Sem carros nem figurantes.
+ */
 export const FILA_MAP: MapDef = {
-  id: "fila",
-  name: "Fila da Água",
+  id: TEST_ARENA_ID,
+  name: "Arena de testes",
   bounds: MAP_BOUNDS,
   obstacles: WATER_QUEUE_OBSTACLES,
   spawnPoints: SPAWN_POINTS,

@@ -10,7 +10,34 @@ import {
   PlayIcon,
   WhatsAppIcon,
 } from "@/components/icons/MakaIcons";
+import {
+  BOT_DIFFICULTIES,
+  BOT_DIFFICULTY_LABEL,
+  DEFAULT_MODE,
+  GAME_MODES,
+  SQUAD_SIZE_DEFAULT,
+  SQUAD_SIZE_MAX,
+  SQUAD_SIZE_MIN,
+  TEAM_MIN_PLAYERS,
+  TEAM_SIZE_DEFAULT,
+  TEAM_SIZE_MAX,
+  TEAM_SIZE_MIN,
+  type BotDifficulty,
+  type GameMode,
+  type MapId,
+} from "@maka/shared";
+import { FriendsPanel } from "@/components/social/FriendsPanel";
+import { MapPicker } from "@/components/ui/MapPicker";
+import { pickRandomLobbyMap } from "@/lib/mapsRegistry";
 import { generateRoomCode } from "@/lib/playerSession";
+
+const MODE_SHORT: Record<GameMode, string> = { team: "Equipas", ffa: "Todos contra todos", squads: "1 contra 1 + bots" };
+const MODE_HELP: Record<GameMode, string> = {
+  team: `Vermelho contra azul. Começa ao fim de 60 s; com menos de ${TEAM_MIN_PLAYERS} por equipa, passa a todos contra todos.`,
+  ffa: "Cada um por si, até 12. Ganha quem fizer mais KOs em 5 minutos.",
+  squads: "Dois jogadores, cada um com o seu esquadrão de bots. Teclas 1, 2 e 3 dão ordens. Se o outro não vier em 30 s, entra um líder bot.",
+};
+const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
 interface LobbyModalProps {
   open: boolean;
@@ -31,6 +58,11 @@ export function LobbyModal({
   const [joinCode, setJoinCode] = useState("");
   const [copied, setCopied] = useState(false);
   const [joinError, setJoinError] = useState("");
+  const [mode, setMode] = useState<GameMode>(DEFAULT_MODE);
+  const [teamSize, setTeamSize] = useState(TEAM_SIZE_DEFAULT);
+  const [squadSize, setSquadSize] = useState(SQUAD_SIZE_DEFAULT);
+  const [difficulty, setDifficulty] = useState<BotDifficulty>("normal");
+  const [selectedMap, setSelectedMap] = useState<MapId>("bairro");
 
   useEffect(() => {
     if (open) {
@@ -63,9 +95,11 @@ export function LobbyModal({
     );
   }
 
-  function handleEnterCreatedRoom() {
+  function handleEnterCreatedRoom(overrideMap?: MapId) {
     onOpenChange(false);
-    router.push(`/jogo?room=${createdCode}&create=1`);
+    const chosenMap = overrideMap ?? selectedMap;
+    const size = mode === "team" ? `&size=${teamSize}` : mode === "squads" ? `&size=${squadSize}&diff=${difficulty}` : "";
+    router.push(`/jogo?room=${createdCode}&create=1&mode=${mode}${size}&map=${chosenMap}`);
   }
 
   function handleJoinRoom(e: React.FormEvent) {
@@ -83,7 +117,7 @@ export function LobbyModal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border-4 border-candongueiro-white bg-surface-card p-6 shadow-2xl focus:outline-none">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border-4 border-candongueiro-white bg-surface-card p-6 shadow-2xl focus:outline-none max-h-[92vh] overflow-y-auto">
           <div className="flex items-start justify-between gap-4">
             <div>
               <Dialog.Title className="font-display text-2xl tracking-wide text-candongueiro-white">
@@ -125,6 +159,81 @@ export function LobbyModal({
             </Tabs.List>
 
             <Tabs.Content value="create" className="mt-5 space-y-4">
+              <MapPicker
+                value={selectedMap}
+                onChange={setSelectedMap}
+                onQuickPlay={() => handleEnterCreatedRoom(pickRandomLobbyMap())}
+              />
+
+              {/* modo de jogo da sala (só conta para quem a cria) */}
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-bold uppercase tracking-widest text-text-muted">Modo de jogo</legend>
+                <div className="grid grid-cols-3 gap-2">
+                  {GAME_MODES.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={mode === m}
+                      onClick={() => setMode(m)}
+                      className={`rounded-xl border-2 px-2 py-2 text-xs font-extrabold uppercase leading-tight tracking-wide transition ${
+                        mode === m ? "border-accent-yellow bg-accent-yellow text-text-dark" : "border-white/15 bg-candongueiro-navy text-candongueiro-white hover:border-white/40"
+                      }`}
+                    >
+                      {MODE_SHORT[m]}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs font-semibold text-text-muted">{MODE_HELP[mode]}</p>
+                {mode === "team" && (
+                  <label className="flex items-center justify-between gap-3 text-sm font-bold text-candongueiro-white">
+                    Jogadores por equipa
+                    <select
+                      value={teamSize}
+                      onChange={(e) => setTeamSize(Number(e.target.value))}
+                      className="rounded-lg border-2 border-white/20 bg-candongueiro-navy px-2 py-1"
+                    >
+                      {range(TEAM_SIZE_MIN, TEAM_SIZE_MAX).map((n) => (
+                        <option key={n} value={n}>
+                          {n} contra {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {mode === "squads" && (
+                  <div className="flex flex-wrap gap-3">
+                    <label className="flex items-center gap-2 text-sm font-bold text-candongueiro-white">
+                      Bots por jogador
+                      <select
+                        value={squadSize}
+                        onChange={(e) => setSquadSize(Number(e.target.value))}
+                        className="rounded-lg border-2 border-white/20 bg-candongueiro-navy px-2 py-1"
+                      >
+                        {range(SQUAD_SIZE_MIN, SQUAD_SIZE_MAX).map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex items-center gap-2 text-sm font-bold text-candongueiro-white">
+                      Bots
+                      <select
+                        value={difficulty}
+                        onChange={(e) => setDifficulty(e.target.value as BotDifficulty)}
+                        className="rounded-lg border-2 border-white/20 bg-candongueiro-navy px-2 py-1"
+                      >
+                        {BOT_DIFFICULTIES.map((d) => (
+                          <option key={d} value={d}>
+                            {BOT_DIFFICULTY_LABEL[d]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+              </fieldset>
+
               <div className="rounded-xl border-2 border-candongueiro-blue bg-candongueiro-navy p-4 text-center">
                 <span className="text-xs font-bold uppercase tracking-widest text-text-muted">
                   Código da Sala
@@ -153,9 +262,19 @@ export function LobbyModal({
                 Convidar pelo WhatsApp
               </button>
 
+              {/* amigos: procurar por nome e convidar para esta sala */}
+              <details className="rounded-xl border-2 border-white/15 bg-candongueiro-navy/60 px-4 py-2.5">
+                <summary className="cursor-pointer text-sm font-extrabold uppercase tracking-wider text-candongueiro-white">
+                  Convidar amigos
+                </summary>
+                <div className="mt-3">
+                  <FriendsPanel room={{ code: createdCode }} />
+                </div>
+              </details>
+
               <button
                 type="button"
-                onClick={handleEnterCreatedRoom}
+                onClick={() => handleEnterCreatedRoom()}
                 className="flex w-full items-center justify-center gap-2.5 rounded-xl border-b-4 border-accent-yellow-dark bg-accent-yellow px-5 py-3.5 font-display text-lg tracking-wide text-text-dark transition hover:brightness-105 active:translate-y-0.5 active:border-b-0"
               >
                 <PlayIcon className="h-5 w-5" />

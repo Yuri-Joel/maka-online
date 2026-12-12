@@ -1,6 +1,8 @@
 "use client";
 
 import type { Team } from "@maka/shared";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   FistIcon,
@@ -13,6 +15,7 @@ import { NicknameModal } from "@/components/ui/NicknameModal";
 import { TEAM_META, getStoredSession } from "@/lib/playerSession";
 
 export default function HomePage() {
+  const router = useRouter();
   const [nickname, setNickname] = useState("");
   const [team, setTeam] = useState<Team>("blue");
   const [nicknameOpen, setNicknameOpen] = useState(false);
@@ -26,13 +29,14 @@ export default function HomePage() {
     setTeam(session.team);
   }, []);
 
+  /** JOGAR AGORA: entrada rápida numa sala aberta de todos contra todos (o lobby serve para salas privadas). */
   function handlePlayClick() {
     if (!nickname) {
       setPendingLobbyAfterNickname(true);
       setNicknameOpen(true);
       return;
     }
-    setLobbyOpen(true);
+    router.push("/jogo?quick=1");
   }
 
   function handleNicknameSaved(savedName: string, savedTeam: Team) {
@@ -89,6 +93,7 @@ export default function HomePage() {
               </p>
             </div>
           </div>
+          <div className="flex shrink-0 gap-2">
           <button
             type="button"
             onClick={() => {
@@ -99,6 +104,13 @@ export default function HomePage() {
           >
             {nickname ? "Alterar" : "Definir Nome"}
           </button>
+          <Link
+            href="/lutador"
+            className="rounded-xl border-2 border-accent-yellow bg-accent-yellow/10 px-3.5 py-1.5 text-sm font-extrabold uppercase tracking-wider text-accent-yellow transition hover:bg-accent-yellow/20"
+          >
+            Lutador
+          </Link>
+          </div>
         </div>
 
         {/* Botões Principais */}
@@ -127,6 +139,21 @@ export default function HomePage() {
             <UsersIcon className="h-6 w-6" />
             LOBBY &amp; CÓDIGO DE SALA
           </button>
+
+          <Link
+            href="/amigos"
+            className="flex w-full items-center justify-center gap-3 rounded-2xl border-2 border-white/25 bg-white/5 px-6 py-3 font-display text-lg tracking-wide text-candongueiro-white transition hover:bg-white/10"
+          >
+            <UsersIcon className="h-5 w-5" />
+            AMIGOS
+          </Link>
+
+          <Link
+            href="/rankings"
+            className="flex w-full items-center justify-center gap-3 rounded-2xl border-2 border-white/25 bg-white/5 px-6 py-3 font-display text-lg tracking-wide text-candongueiro-white transition hover:bg-white/10"
+          >
+            RANKINGS
+          </Link>
         </div>
 
         {/* Resumo de Controlos */}
@@ -154,6 +181,13 @@ export default function HomePage() {
           </div>
         </div>
       </div>
+
+      <Link
+        href="/desenvolvedores"
+        className="relative z-10 mb-3 self-center text-sm font-bold uppercase tracking-wider text-text-muted underline-offset-4 hover:text-candongueiro-white hover:underline"
+      >
+        Desenvolvedores
+      </Link>
 
       {/* Faixa inferior estilo Candongueiro */}
       <div className="candongueiro-stripe h-4 w-full shrink-0" />

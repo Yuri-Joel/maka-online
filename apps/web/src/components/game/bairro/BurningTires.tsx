@@ -11,7 +11,8 @@ const TIRE_POSITIONS: ReadonlyArray<[number, number]> = [
   [-38, 13.5],
 ];
 
-function BurningTireStack({ x, z, seed }: { x: number; z: number; seed: number }) {
+function BurningTireStack({ x, z, seed, lights }: { x: number; z: number; seed: number; lights: boolean }) {
+  const glowRef = useRef<THREE.Mesh>(null);
   const flameOuterRef = useRef<THREE.Mesh>(null);
   const flameInnerRef = useRef<THREE.Mesh>(null);
   const smoke1Ref = useRef<THREE.Mesh>(null);
@@ -32,6 +33,9 @@ function BurningTireStack({ x, z, seed }: { x: number; z: number; seed: number }
     }
     if (lightRef.current) {
       lightRef.current.intensity = 1.6 * flicker;
+    }
+    if (glowRef.current) {
+      (glowRef.current.material as THREE.MeshBasicMaterial).opacity = 0.32 * flicker;
     }
 
     // Fumo sobe em ciclo contínuo sem alocações
@@ -76,8 +80,16 @@ function BurningTireStack({ x, z, seed }: { x: number; z: number; seed: number }
         <coneGeometry args={[0.2, 0.6, 5]} />
         <meshBasicMaterial color="#facc15" />
       </mesh>
-      {/* Luz local quente */}
-      <pointLight ref={lightRef} position={[0, 0.9, 0]} color="#fb923c" distance={7} intensity={1.6} />
+      {/* Luz local quente. Uma luz pontual pesa em todos os píxeis iluminados do ecrã: só em gráficos altos num
+          computador; no telemóvel e em gráficos baixos, um brilho pintado no chão (quase de graça) */}
+      {lights ? (
+        <pointLight ref={lightRef} position={[0, 0.9, 0]} color="#fb923c" distance={7} intensity={1.6} />
+      ) : (
+        <mesh ref={glowRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
+          <circleGeometry args={[2.6, 20]} />
+          <meshBasicMaterial color="#fb923c" transparent opacity={0.3} depthWrite={false} blending={THREE.AdditiveBlending} />
+        </mesh>
+      )}
       {/* Fumo escuro low-poly */}
       <mesh ref={smoke1Ref} position={[0, 1.2, 0]}>
         <dodecahedronGeometry args={[0.38, 0]} />
@@ -91,11 +103,11 @@ function BurningTireStack({ x, z, seed }: { x: number; z: number; seed: number }
   );
 }
 
-export function BurningTires() {
+export function BurningTires({ lights = true }: { lights?: boolean }) {
   return (
     <group>
       {TIRE_POSITIONS.map(([x, z], i) => (
-        <BurningTireStack key={i} x={x} z={z} seed={i} />
+        <BurningTireStack key={i} x={x} z={z} seed={i} lights={lights} />
       ))}
     </group>
   );

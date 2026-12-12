@@ -1,9 +1,10 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { TEAMS, type Team } from "@maka/shared";
+import { NICKNAME_PROBLEM_TEXT, TEAMS, nicknameProblem, type Team } from "@maka/shared";
 import { useEffect, useState } from "react";
 import { CloseIcon } from "@/components/icons/MakaIcons";
+import { saveNickname } from "@/lib/api";
 import { TEAM_META, saveStoredSession } from "@/lib/playerSession";
 
 interface NicknameModalProps {
@@ -24,6 +25,7 @@ export function NicknameModal({
   const [nickname, setNickname] = useState(initialNickname);
   const [team, setTeam] = useState<Team>(initialTeam);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -33,16 +35,27 @@ export function NicknameModal({
     }
   }, [open, initialNickname, initialTeam]);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = nickname.trim();
-    if (cleaned.length < 2) {
-      setError("Escreve um nome com pelo menos 2 letras.");
+    const problem = nicknameProblem(cleaned);
+    if (problem) {
+      setError(NICKNAME_PROBLEM_TEXT[problem]);
       return;
     }
-    if (cleaned.length > 16) {
-      setError("O nome pode ter no máximo 16 caracteres.");
+    // o nome é único: a api diz se já é de outro jogador
+    setBusy(true);
+    try {
+      const r = await saveNickname(cleaned);
+      if (r === "taken" || r === "invalid") {
+        setError(NICKNAME_PROBLEM_TEXT[r === "taken" ? "taken" : "profanity"]);
+        return;
+      }
+    } catch {
+      setError("Não foi possível falar com o servidor. Tenta outra vez.");
       return;
+    } finally {
+      setBusy(false);
     }
     saveStoredSession({ nickname: cleaned, team });
     onSaved(cleaned, team);
@@ -133,9 +146,10 @@ export function NicknameModal({
 
             <button
               type="submit"
-              className="w-full rounded-xl border-b-4 border-accent-yellow-dark bg-accent-yellow px-5 py-3.5 font-display text-lg tracking-wide text-text-dark transition active:translate-y-0.5 active:border-b-0"
+              disabled={busy}
+              className="w-full disabled:opacity-60 rounded-xl border-b-4 border-accent-yellow-dark bg-accent-yellow px-5 py-3.5 font-display text-lg tracking-wide text-text-dark transition active:translate-y-0.5 active:border-b-0"
             >
-              GUARDAR E CONTINUAR
+              {busy ? "A GUARDAR..." : "GUARDAR E CONTINUAR"}
             </button>
           </form>
         </Dialog.Content>

@@ -40,7 +40,7 @@ export type Bounds = typeof MAP_BOUNDS;
 /** Rectângulo no plano XZ. x e z são o CENTRO; width é o tamanho em X, depth em Z. */
 export interface Obstacle {
   id: string;
-  kind: "tank" | "jerrycan" | "candongueiro" | "barraca" | "tree" | "wall" | "house" | "stall" | "kiosk";
+  kind: "tank" | "jerrycan" | "candongueiro" | "barraca" | "tree" | "wall" | "house" | "stall" | "kiosk" | "boat";
   x: number;
   z: number;
   width: number;
@@ -96,12 +96,13 @@ export type TeamOrDraw = Team | "draw";
 
 /**
  * Animações que o servidor põe em player.anim:
- * idle, walk; golpes punch_l, punch_r, hook, kick; grab (a agarrar ou a projectar); block (guarda);
+ * idle, walk; golpes punch_l, punch_r, hook; grab (a agarrar ou a projectar); block (guarda);
  * hit (atordoado); down (no chão: projectado ou sem vida); out (eliminado, sem vidas).
  * Quando o mesmo golpe se repete, player.actionId muda, para o cliente recomeçar a animação.
  */
-export const ANIMS = ["idle", "walk", "punch_l", "punch_r", "hook", "kick", "grab", "block", "hit", "down", "out"] as const;
+export const ANIMS = ["idle", "walk", "punch_l", "punch_r", "hook", "grab", "block", "throw", "hit", "down", "out"] as const;
 export type Anim = (typeof ANIMS)[number];
 
-export const MATCH_PHASES = ["playing", "ended"] as const;
+/** waiting: contagem antes de começar (equipas) ou à espera do adversário (esquadrões) */
+export const MATCH_PHASES = ["waiting", "playing", "ended"] as const;
 export type MatchPhase = (typeof MATCH_PHASES)[number];

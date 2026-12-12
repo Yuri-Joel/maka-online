@@ -7,6 +7,11 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32, "JWT_SECRET tem de ter pelo menos 32 caracteres"),
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
+  /** presença e notificações entre processos; sem ela fica tudo em memória (um só processo) */
+  REDIS_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v : undefined)),
   COOKIE_DOMAIN: z
     .string()
     .optional()

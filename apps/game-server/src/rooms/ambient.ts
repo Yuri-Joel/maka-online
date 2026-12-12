@@ -30,7 +30,7 @@ import {
   type WaterMessage,
 } from "@maka/shared";
 import { Npc, Vehicle, type Player } from "./StreetState";
-import { applyDamage, bumpAction, cancelAction, pushMove, type World } from "./sim";
+import { allies, applyDamage, bumpAction, cancelAction, pushMove, type World } from "./sim";
 
 /** Map ou MapSchema do Colyseus. */
 export interface EntityMap<T> extends Iterable<[string, T]> {
@@ -79,6 +79,8 @@ export interface Ambient {
   laneNextMs: Map<string, number>;
   zung: ZungRt | null;
   zungNextMs: number;
+  /** confusão aos 100% (a zungueira pega na bacia e foge; não pára para vender) */
+  chaos: boolean;
   /** sítios onde houve confusão recente (os figurantes fogem) */
   panic: Array<{ x: number; z: number; until: number }>;
   /** água apanhada, dada ou bebida neste tick (a sala envia-a como MSG.water e limpa) */
@@ -92,6 +94,8 @@ export function createAmbient(
   vehicles: EntityMap<Vehicle>,
   nowMs: number,
   seed = Date.now(),
+  /** figurantes antigos (Npc a andar no grafo); a sala usa os de crowd.ts e passa 0 */
+  pedestrians = map.pedestrians,
 ): Ambient {
   const amb: Ambient = {
     map,
@@ -104,6 +108,7 @@ export function createAmbient(
     laneNextMs: new Map(),
     zung: null,
     zungNextMs: nowMs + ZUNGUEIRA_FIRST_S * 1000,
+    chaos: false,
     panic: [],
     water: [],
     seq: 0,
@@ -116,7 +121,7 @@ export function createAmbient(
   for (const lane of map.lanes) amb.laneNextMs.set(lane.id, nowMs + amb.rand() * lane.gapS[0] * 1000);
   // figurantes espalhados pelas ruas
   if (map.walkGraph.edges.length > 0) {
-    for (let i = 0; i < map.pedestrians; i++) spawnPedestrian(amb);
+    for (let i = 0; i < pedestrians; i++) spawnPedestrian(amb);
   }
   return amb;
 }
@@ -265,7 +270,8 @@ function runOver(world: World, amb: Ambient, carId: string, car: CarRt, v: Vehic
     // eixo lateral do carro, para o lado do jogador
     const px = -car.uz * sideSign;
     const pz = car.ux * sideSign;
-    const lethal = v.speed > CAR_LETHAL_SPEED && along > 0 && now >= rt.downUntil && now >= rt.invulnUntil;
+    // os figurantes só são empurrados (nunca atropelados)
+    const lethal = !p.npc && v.speed > CAR_LETHAL_SPEED && along > 0 && now >= rt.downUntil && now >= rt.invulnUntil;
     if (!lethal) {
       // só empurra para o lado, até sair da caixa
       const need = hw + PLAYER_RADIUS + 0.02 - Math.abs(side);
@@ -431,7 +437,7 @@ function tickZungueira(world: World, amb: Ambient) {
     amb.zung = null;
     return;
   }
-  const threat = nearestPanic(amb, npc.x, npc.z);
+  const threat = amb.chaos || nearestPanic(amb, npc.x, npc.z);
   // pára para vender quando há alguém de pé ao pé dela (e ainda tem água)
   const customer =
     npc.stock > 0 &&
@@ -506,7 +512,7 @@ function handleUse(world: World, amb: Ambient) {
     let mate: [string, Player] | null = null;
     let best = USE_RANGE;
     for (const [oid, o] of world.players) {
-      if (oid === id || o.out || o.team !== p.team || o.lives >= MAX_LIVES) continue;
+      if (oid === id || o.out || !allies(world, o, p) || o.lives >= MAX_LIVES) continue;
       const d = Math.hypot(o.x - p.x, o.z - p.z);
       if (d <= best) {
         best = d;

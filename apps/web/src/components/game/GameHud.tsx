@@ -5,12 +5,13 @@ import {
   HP_PER_LIFE,
   MAX_LIVES,
   MAX_PLAYERS,
-  WEAPON_SPECS,
+  ITEMS,
   type Team,
   type WeaponKind,
 } from "@maka/shared";
 import { useRouter } from "next/navigation";
 import { UsersIcon } from "@/components/icons/MakaIcons";
+import { ItemIcon } from "@/components/icons/ItemIcon";
 import { TEAM_META } from "@/lib/playerSession";
 
 export type ConnectionStatus = "connecting" | "online" | "demo";
@@ -19,6 +20,8 @@ interface GameHudProps {
   playerName: string;
   team: Team;
   roomCode: string;
+  /** abre o painel para convidar amigos para esta sala */
+  onInvite?: () => void;
   timeLeftMs: number;
   playerCount: number;
   /** vida da vida actual (0..HP_PER_LIFE) e vidas que restam (0..MAX_LIVES) */
@@ -26,7 +29,18 @@ interface GameHudProps {
   lives?: number;
   heat?: number;
   policeActive?: boolean;
+  /** agentes de pé na rua */
+  policeCount?: number;
+  /** objecto na mão (arma ou escudo) e no bolso, com as utilizações que restam */
   weapon?: WeaponKind | null;
+  weaponUses?: number;
+  pocket?: WeaponKind | null;
+  pocketUses?: number;
+  /** pedras empilhadas em cada lugar */
+  weaponCount?: number;
+  pocketCount?: number;
+  /** a trocar de lugar (R) */
+  swapping?: boolean;
   inMud?: boolean;
   pingMs: number;
   status: ConnectionStatus;
@@ -43,13 +57,21 @@ export function GameHud({
   playerName,
   team,
   roomCode,
+  onInvite,
   timeLeftMs,
   playerCount,
   hp = HP_PER_LIFE,
   lives = MAX_LIVES,
   heat = 0,
   policeActive = false,
+  policeCount = 5,
   weapon = null,
+  weaponUses = 0,
+  pocket = null,
+  pocketUses = 0,
+  weaponCount = 1,
+  pocketCount = 1,
+  swapping = false,
   inMud = false,
   pingMs,
   status,
@@ -79,6 +101,15 @@ export function GameHud({
           <span className="rounded-md bg-candongueiro-blue px-2 py-0.5 font-display text-xs tracking-wider text-accent-yellow">
             {roomCode}
           </span>
+          {onInvite && (
+            <button
+              type="button"
+              onClick={onInvite}
+              className="pointer-events-auto rounded-md border border-accent-yellow/70 px-2 py-0.5 text-xs font-extrabold uppercase tracking-wide text-accent-yellow hover:bg-accent-yellow/15"
+            >
+              + Convidar
+            </button>
+          )}
         </div>
 
         {/* Vida: uma barra só, com um bloco por vida; o bloco da vida actual esvazia com o dano */}
@@ -126,7 +157,7 @@ export function GameHud({
         </div>
         <div className="flex items-center gap-2 rounded-lg border border-white/20 bg-candongueiro-navy/85 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider">
           <span className={policeActive ? "animate-pulse text-accent-red" : "text-accent-yellow"}>
-            {policeActive ? "POLÍCIA NA RUA (5)!" : "Maka"}
+            {policeActive ? `POLÍCIA NA RUA (${policeCount})!` : "Maka"}
           </span>
           <span className="h-2 w-20 overflow-hidden rounded-full bg-white/15">
             <span
@@ -137,11 +168,14 @@ export function GameHud({
             />
           </span>
         </div>
-        {weapon && (
-          <div className="rounded-lg border border-amber-300/60 bg-amber-950/85 px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider text-amber-200">
-            Arma: {WEAPON_SPECS[weapon].label}
-          </div>
-        )}
+        {/* inventário: 2 lugares; o activo (na mão) destacado */}
+        <div className={`flex items-center gap-1.5 transition-opacity ${swapping ? "opacity-60" : ""}`}>
+          <ItemSlot kind={weapon} uses={weaponUses} count={weaponCount} active />
+          <ItemSlot kind={pocket} uses={pocketUses} count={pocketCount} active={false} />
+          <span className="hidden rounded border border-white/30 bg-black/40 px-1 text-[10px] font-extrabold text-white/80 md:inline" title="R: trocar">
+            R
+          </span>
+        </div>
         {inMud && (
           <div className="rounded-lg border border-amber-600/60 bg-stone-900/85 px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider text-amber-300">
             Na lama (mais devagar)
@@ -168,6 +202,39 @@ export function GameHud({
           Sair
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Um lugar do inventário: ícone, nome, utilizações que restam e "Q" no que sai a seguir. */
+function ItemSlot({ kind, uses, count, active }: { kind: WeaponKind | null; uses: number; count: number; active: boolean }) {
+  const spec = kind ? ITEMS[kind] : null;
+  const frame = active ? "border-accent-yellow bg-amber-950/90 text-amber-100" : "border-white/25 bg-black/55 text-white/75";
+  return (
+    <div className={`relative flex min-w-[5.5rem] items-center gap-1.5 rounded-lg border-2 py-0.5 pl-1 pr-2 ${frame}`}>
+      {spec && kind ? <ItemIcon kind={kind} className={active ? "h-6 w-6" : "h-5 w-5"} /> : <span className="h-6 w-6" />}
+      <div className="flex flex-col leading-none">
+        <span className={`text-[9px] font-bold uppercase tracking-wider ${active ? "text-accent-yellow" : "text-white/50"}`}>
+          {active ? "Na mão" : "Guardado"}
+          {spec?.shield ? " · escudo" : ""}
+        </span>
+        <span className="text-xs font-extrabold uppercase tracking-wider">{spec ? spec.label : "Vazio"}</span>
+        {/* durabilidade (golpes, vida do escudo ou balas) */}
+        {spec && spec.durability > 0 && (
+          <span className="mt-0.5 block h-1 w-14 overflow-hidden rounded-full bg-white/15" aria-label={`${uses} de ${spec.durability}`}>
+            <span
+              className={`block h-full rounded-full ${uses / spec.durability > 0.34 ? "bg-amber-300" : "bg-red-400"}`}
+              style={{ width: `${Math.min(100, (uses / spec.durability) * 100)}%` }}
+            />
+          </span>
+        )}
+      </div>
+      {count > 1 && <span className="font-display text-sm text-white">x{count}</span>}
+      {active && spec && (
+        <span className="absolute -right-1.5 -top-1.5 rounded border border-white/50 bg-black/70 px-1 text-[9px] font-extrabold text-white" title="Q: atirar">
+          Q
+        </span>
+      )}
     </div>
   );
 }

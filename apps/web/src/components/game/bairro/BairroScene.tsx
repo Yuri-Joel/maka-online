@@ -8,8 +8,10 @@
 import type { MapDef, Rect } from "@maka/shared";
 import { makeRng } from "@maka/shared";
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo } from "react";
+import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { buildBairroGeometry, SUN_DIR } from "./buildBairro";
 import { applySeeThrough, seeThroughUniforms } from "./seeThrough";
 import { BurningTires } from "./BurningTires";
@@ -24,11 +26,32 @@ import {
 
 export const BAIRRO_SKY = "#cfe0e8";
 
+/** Carrinha "van" do Car Kit do Kenney (CC0), pintada de candongueiro: 1,5 (X) × 1,35 (Y) × 2,75 (Z), frente em +Z. */
+const VAN_URL = "/models/vehicles/candongueiro.glb";
+
+function ParkedVan({ x, z, width, depth }: { x: number; z: number; width: number; depth: number }) {
+  const { scene } = useGLTF(VAN_URL);
+  const model = useMemo(() => scene.clone(true), [scene]);
+  // comprido em Z no mapa (como o modelo): só escala para ocupar o rectângulo da colisão
+  const long = depth >= width;
+  return (
+    <primitive
+      object={model}
+      position={[x, 0, z]}
+      rotation={[0, long ? 0 : Math.PI / 2, 0]}
+      scale={long ? [width / 1.5, 1.15, depth / 2.75] : [depth / 1.5, 1.15, width / 2.75]}
+    />
+  );
+}
+
 export function BairroScene({
   map,
   targetRef,
+  cheap = false,
 }: {
   map: MapDef;
+  /** telemóvel ou gráficos baixos: sem luzes pontuais (o fogo dos pneus passa a um brilho no chão) */
+  cheap?: boolean;
   /** jogador local: as casas à frente dele ficam transparentes */
   targetRef?: React.RefObject<{ x: number; z: number } | null>;
 }) {
@@ -87,37 +110,28 @@ export function BairroScene({
       {/* chão de terra vermelha (passa dos limites, para não se ver a borda) */}
       <Ground w={W + 120} d={D + 120} y={0} tex={tex.dirt} color="#ffffff" />
 
-      {/* ruas */}
-      {map.streets.map((s, i) => {
-        const fullX = s.width >= W - 0.01;
-        // as ruas continuam para fora do mapa
-        const w = fullX ? s.width + 70 : s.width;
-        let d = s.depth;
-        let z = s.z;
-        if (!fullX) {
-          d = s.depth + 35;
-          z = s.z - 17.5;
-        }
-        const isAsphalt = s.surface === "asphalt";
-        return (
-          <group key={i}>
-            <Ground x={s.x} z={z} w={w} d={d} y={isAsphalt ? 0.03 : 0.02} tex={isAsphalt ? tex.asphalt : tex.street} color="#ffffff" rotate={!fullX} />
-            {isAsphalt && <AvenueMarks x={s.x} z={s.z} w={w} d={s.depth} />}
-            {s.surface === "dirt_road" && (
-              // a estrada de terra atravessa a avenida e continua para sul
-              <Ground x={s.x} z={(b.maxZ + 30 + (z + d / 2)) / 2 + 2} w={s.width} d={b.maxZ + 30 - (z + d / 2)} y={0.02} tex={tex.street} color="#ffffff" rotate />
-            )}
-          </group>
-        );
-      })}
+      {/* ruas: todas as de terra num só mesh e o asfalto noutro (2 draw calls em vez de uma por rua) */}
+      <Streets map={map} dirt={tex.street} asphalt={tex.asphalt} />
+      {map.streets
+        .filter((s) => s.surface === "asphalt")
+        .map((s, i) => (
+          <AvenueMarks key={i} x={s.x} z={s.z} w={s.width + 70} d={s.depth} />
+        ))}
 
       {map.plaza && <Ground x={map.plaza.x} z={map.plaza.z} w={map.plaza.width} d={map.plaza.depth} y={0.025} tex={tex.street} color="#f3d9c2" />}
 
-      {map.mud.map((m, i) => (
-        <Mud key={i} rect={m} seed={i} />
-      ))}
+      <MudField mud={map.mud} />
 
-      <BurningTires />
+      <BurningTires lights={!cheap} />
+
+      {/* candongueiro avariado na praça (nas partidas especiais tem a pistola em cima) */}
+      <Suspense fallback={null}>
+        {map.obstacles
+          .filter((o) => o.kind === "candongueiro")
+          .map((o) => (
+            <ParkedVan key={o.id} x={o.x} z={o.z} width={o.width} depth={o.depth} />
+          ))}
+      </Suspense>
 
       {/* casas, telhados, detalhes */}
       {geo.plaster && (
@@ -235,28 +249,90 @@ function mergeAll(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 /** Poça de lama: borda irregular de terra molhada e água barrenta no meio, que brilha. */
-function Mud({ rect, seed }: { rect: Rect; seed: number }) {
-  const [outer, inner] = useMemo(() => {
-    const r = makeRng(1000 + seed);
-    const blob = (sx: number, sz: number, jitter: number) => {
-      const g = new THREE.CircleGeometry(1, 22);
+/** Planos das ruas (as que atravessam o mapa continuam para fora), juntos por textura. */
+function Streets({ map, dirt, asphalt }: { map: MapDef; dirt: THREE.Texture; asphalt: THREE.Texture }) {
+  const geo = useMemo(() => {
+    const b = map.bounds;
+    const W = b.maxX - b.minX;
+    const parts: Record<"dirt" | "asphalt", THREE.BufferGeometry[]> = { dirt: [], asphalt: [] };
+    const plane = (x: number, z: number, w: number, d: number, y: number, rotate: boolean) => {
+      const g = new THREE.PlaneGeometry(w, d);
+      const uv = g.getAttribute("uv") as THREE.BufferAttribute;
       const pos = g.getAttribute("position") as THREE.BufferAttribute;
-      for (let i = 1; i < pos.count; i++) {
-        const k = 1 + (r() - 0.5) * jitter;
-        pos.setXY(i, pos.getX(i) * sx * k, pos.getY(i) * sz * k);
+      for (let i = 0; i < uv.count; i++) {
+        const px = pos.getX(i) + x;
+        const pz = -pos.getY(i) + z;
+        // UV em metros; nas ruas ao longo de Z roda a textura para os sulcos seguirem a rua
+        if (rotate) uv.setXY(i, px, pz);
+        else uv.setXY(i, pz, px);
       }
-      return g;
+      return g.rotateX(-Math.PI / 2).translate(x, y, z);
     };
-    return [blob(rect.width / 2, rect.depth / 2, 0.35), blob(rect.width / 2.8, rect.depth / 3, 0.5)];
-  }, [rect, seed]);
+    for (const s of map.streets) {
+      const fullX = s.width >= W - 0.01;
+      const w = fullX ? s.width + 70 : s.width;
+      const d = fullX ? s.depth : s.depth + 35;
+      const z = fullX ? s.z : s.z - 17.5;
+      const isAsphalt = s.surface === "asphalt";
+      parts[isAsphalt ? "asphalt" : "dirt"].push(plane(s.x, z, w, d, isAsphalt ? 0.03 : 0.02, !fullX));
+      if (s.surface === "dirt_road") {
+        // a estrada de terra atravessa a avenida e continua para sul
+        const z0 = z + d / 2;
+        parts.dirt.push(plane(s.x, (b.maxZ + 30 + z0) / 2 + 2, s.width, b.maxZ + 30 - z0, 0.02, true));
+      }
+    }
+    const merge = (list: THREE.BufferGeometry[]) => (list.length ? mergeGeometries(list, false) : null);
+    return { dirt: merge(parts.dirt), asphalt: merge(parts.asphalt) };
+  }, [map]);
   return (
-    <group position={[rect.x, 0, rect.z]} rotation={[-Math.PI / 2, 0, 0]}>
-      <mesh geometry={outer} position={[0, 0, 0.05]}>
-        <meshStandardMaterial color="#5a2e18" roughness={0.55} />
-      </mesh>
-      <mesh geometry={inner} position={[0, 0, 0.06]}>
-        <meshStandardMaterial color="#6d5444" roughness={0.08} metalness={0.15} />
-      </mesh>
-    </group>
+    <>
+      {geo.dirt && (
+        <mesh geometry={geo.dirt}>
+          <meshLambertMaterial map={dirt} />
+        </mesh>
+      )}
+      {geo.asphalt && (
+        <mesh geometry={geo.asphalt}>
+          <meshLambertMaterial map={asphalt} />
+        </mesh>
+      )}
+    </>
+  );
+}
+
+/** Todas as poças de lama: a borda escura num mesh e a água brilhante noutro (2 draw calls). */
+function MudField({ mud }: { mud: readonly Rect[] }) {
+  const [outer, inner] = useMemo(() => {
+    const outers: THREE.BufferGeometry[] = [];
+    const inners: THREE.BufferGeometry[] = [];
+    mud.forEach((rect, seed) => {
+      const r = makeRng(1000 + seed);
+      const blob = (sx: number, sz: number, jitter: number, y: number) => {
+        const g = new THREE.CircleGeometry(1, 22);
+        const pos = g.getAttribute("position") as THREE.BufferAttribute;
+        for (let i = 1; i < pos.count; i++) {
+          const k = 1 + (r() - 0.5) * jitter;
+          pos.setXY(i, pos.getX(i) * sx * k, pos.getY(i) * sz * k);
+        }
+        return g.rotateX(-Math.PI / 2).translate(rect.x, y, rect.z);
+      };
+      outers.push(blob(rect.width / 2, rect.depth / 2, 0.35, 0.05));
+      inners.push(blob(rect.width / 2.8, rect.depth / 3, 0.5, 0.06));
+    });
+    return [mergeAll(outers), mergeAll(inners)];
+  }, [mud]);
+  return (
+    <>
+      {outer && (
+        <mesh geometry={outer}>
+          <meshLambertMaterial color="#5a2e18" />
+        </mesh>
+      )}
+      {inner && (
+        <mesh geometry={inner}>
+          <meshPhongMaterial color="#5e4436" shininess={40} specular="#3a2c22" />
+        </mesh>
+      )}
+    </>
   );
 }

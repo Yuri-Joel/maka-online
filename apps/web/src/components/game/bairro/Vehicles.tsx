@@ -15,6 +15,7 @@ const URLS: Record<VehicleKind, string> = {
   sedan: "/models/vehicles/sedan.glb",
   suv: "/models/vehicles/suv.glb",
   truck: "/models/vehicles/truck.glb",
+  police: "/models/vehicles/police.glb",
 };
 for (const url of Object.values(URLS)) useGLTF.preload(url);
 
@@ -23,6 +24,7 @@ const FALLBACK_COLOR: Record<VehicleKind, string> = {
   sedan: "#d62828",
   suv: "#2a9d4b",
   truck: "#e8701a",
+  police: "#1e3a8a",
 };
 
 /**
@@ -115,10 +117,34 @@ function Vehicle({ id, kind, store }: { id: string; kind: VehicleKind; store: En
   return (
     <group ref={ref}>
       <primitive object={model} />
+      {kind === "police" && <LightBar />}
       {/* sombra simples por baixo */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.05, 0]} renderOrder={1}>
         <planeGeometry args={[VEHICLE_SIZE[kind].width * 1.05, VEHICLE_SIZE[kind].length * 1.02]} />
         <meshBasicMaterial color="#000000" transparent opacity={0.3} depthWrite={false} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Luzes da polícia no tejadilho: vermelho e azul a piscar alternados. */
+function LightBar() {
+  const red = useRef<THREE.MeshBasicMaterial>(null);
+  const blue = useRef<THREE.MeshBasicMaterial>(null);
+  useFrame(({ clock }) => {
+    const on = Math.floor(clock.elapsedTime * 5) % 2 === 0;
+    red.current?.color.set(on ? "#ff2020" : "#3a0505");
+    blue.current?.color.set(on ? "#08143a" : "#2a6bff");
+  });
+  return (
+    <group position={[0, 1.62, -0.2]}>
+      <mesh position={[-0.28, 0, 0]}>
+        <boxGeometry args={[0.5, 0.14, 0.26]} />
+        <meshBasicMaterial ref={red} color="#ff2020" />
+      </mesh>
+      <mesh position={[0.28, 0, 0]}>
+        <boxGeometry args={[0.5, 0.14, 0.26]} />
+        <meshBasicMaterial ref={blue} color="#2a6bff" />
       </mesh>
     </group>
   );

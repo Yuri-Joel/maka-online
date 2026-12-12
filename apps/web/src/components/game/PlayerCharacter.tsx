@@ -2,14 +2,22 @@
 
 import { Billboard, Text } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { PLAYER_SPEED, type Anim, type Team, type WeaponKind } from "@maka/shared";
+import { PLAYER_SPEED, decodeLook, resolveLook, type Anim, type Team, type WeaponKind } from "@maka/shared";
 import { Suspense, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { TEAM_META } from "@/lib/playerSession";
 import { Avatar, type AvatarLook, type AvatarState } from "@/components/game/avatar/Avatar";
 
-/** Aparência estável a partir do nome: homem ou mulher, cor das calças e dos sapatos. */
-function lookFor(name: string, shirt: string): AvatarLook {
+/**
+ * Aparência escolhida pelo jogador (Player.look), com a cor da equipa no sítio que ele escolheu.
+ * Sem ela (bots, versão antiga): estável a partir do nome.
+ */
+function lookFor(name: string, shirt: string, encoded?: string): AvatarLook {
+  const cfg = decodeLook(encoded);
+  if (cfg) {
+    const r = resolveLook(cfg, shirt);
+    return { sex: r.sex, shirt: r.shirt, pants: r.pants, shoes: r.shoes, hair: r.hair, skin: r.skin, build: r.build, hat: r.hat };
+  }
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const pants = ["#1f2937", "#25456b", "#3b3b3b", "#5a4a3a"][h % 4]!;
@@ -29,12 +37,32 @@ export interface CharacterVisualState {
   /** muda a cada nova acção vinda do servidor, para recomeçar a animação do golpe */
   actionId?: number;
   isLocal?: boolean;
+  /** aparência em forma curta (encodeLook) */
+  look?: string;
 }
 
 interface PlayerCharacterProps {
   stateRef: React.RefObject<CharacterVisualState | null>;
   initialState: CharacterVisualState;
   weapon?: WeaponKind | "" | null;
+  /** objecto guardado (às costas ou à cintura, pequeno) */
+  backItem?: WeaponKind | "" | null;
+  /** figurante: sem nome por cima; com o papel na confusão (brigão "!" vermelho, atirador "!" laranja) */
+  civilian?: { role: string } | null;
+  /** telemóvel ou gráficos baixos: bonecos com material simples */
+  cheap?: boolean;
+  /** cor da roupa (equipa, ou a do lutador em todos contra todos); sem ela, a da equipa */
+  color?: string;
+  /** bots de esquadrão: o líder (o ícone por cima mostra de quem é) */
+  leader?: { name: string; color: string } | null;
+  /** KOs seguidos sem cair: a partir de 3 aparece a aura (laranja), a partir de 5 mais forte (vermelha) */
+  streak?: number;
+  /** agente da polícia: farda com "P" branco, sirene no chão */
+  police?: boolean;
+  /** o PROCURADO (a polícia vai atrás dele) */
+  wanted?: boolean;
+  /** está a ser preso (algemado) */
+  held?: boolean;
 }
 
 /**
@@ -45,6 +73,15 @@ export function PlayerCharacter({
   stateRef,
   initialState,
   weapon,
+  backItem,
+  civilian = null,
+  cheap = false,
+  color,
+  leader,
+  streak = 0,
+  police = false,
+  wanted = false,
+  held = false,
 }: PlayerCharacterProps) {
   const rootRef = useRef<THREE.Group>(null);
   const avatarYawRef = useRef<THREE.Group>(null);
@@ -61,9 +98,10 @@ export function PlayerCharacter({
   const actionT = useRef(1);
   const lastAction = useRef<string>("");
   const teamColors = TEAM_META[initialState.team] ?? TEAM_META.blue;
+  const shirt = color ?? teamColors.primaryColor;
   const look = useMemo(
-    () => lookFor(initialState.name, teamColors.primaryColor),
-    [initialState.name, teamColors.primaryColor],
+    () => lookFor(initialState.name, shirt, initialState.look),
+    [initialState.name, shirt, initialState.look],
   );
 
   useFrame((_, delta) => {
@@ -111,7 +149,6 @@ export function PlayerCharacter({
       punch_l: 0.26,
       punch_r: 0.26,
       hook: 0.42,
-      kick: 0.52,
       grab: 0.7,
     };
     const key = `${s.anim}:${s.actionId ?? 0}`;
@@ -142,7 +179,7 @@ export function PlayerCharacter({
     const legL = leftLegRef.current;
     const legR = rightLegRef.current;
     if (legL) legL.rotation.x = swing;
-    if (legR) legR.rotation.x = s.anim === "kick" ? -Math.PI * 0.5 * strike : -swing;
+    if (legR) legR.rotation.x = -swing;
 
     const armL = leftArmRef.current;
     const armR = rightArmRef.current;
@@ -194,6 +231,10 @@ export function PlayerCharacter({
         </mesh>
       )}
 
+      {/* aura da sequência de KOs (+10% de dano aos 3, +20% aos 5) */}
+      {streak >= 3 && !police && <StreakAura strong={streak >= 5} />}
+      {police && <SirenRing />}
+
       {/* estrelas do KO */}
       <group ref={starsRef} position={[0, 0.75, 0]} visible={false}>
         {[0, 1, 2, 3, 4].map((i) => (
@@ -204,10 +245,39 @@ export function PlayerCharacter({
         ))}
       </group>
 
-      {/* Nome por cima da cabeça */}
+      {/* Nome por cima da cabeça; nos bots, também o sinal do líder (bola com a cor e o nome dele) */}
       <Billboard position={[0, 2.25, 0]}>
-        <Text
-          fontSize={0.28}
+        {(wanted || held) && (
+          <Text
+            position={[0, leader ? 0.62 : 0.34, 0]}
+            fontSize={0.22}
+            color={held ? "#FDBA74" : "#FF4D4D"}
+            outlineWidth={0.035}
+            outlineColor="#071933"
+            anchorX="center"
+            anchorY="middle"
+          >
+            {held ? "ALGEMADO" : "PROCURADO"}
+          </Text>
+        )}
+        {leader && (
+          <group position={[0, 0.34, 0]}>
+            <mesh position={[-0.05 - leader.name.length * 0.055, 0, 0]}>
+              <circleGeometry args={[0.1, 14]} />
+              <meshBasicMaterial color={leader.color} />
+            </mesh>
+            <Text fontSize={0.2} color="#FFD100" outlineWidth={0.03} outlineColor="#071933" anchorX="center" anchorY="middle">
+              {`★ ${leader.name}`}
+            </Text>
+          </group>
+        )}
+        {civilian && (civilian.role === "brawler" || civilian.role === "thrower") && (
+          <Text fontSize={0.42} fontWeight={800} color={civilian.role === "brawler" ? "#FF4D4D" : "#FB923C"} outlineWidth={0.04} outlineColor="#071933">
+            !
+          </Text>
+        )}
+        {!civilian && <Text
+          fontSize={leader ? 0.22 : 0.28}
           color={initialState.isLocal ? "#FFD100" : "#F8FAFC"}
           outlineWidth={0.04}
           outlineColor="#071933"
@@ -215,7 +285,7 @@ export function PlayerCharacter({
           anchorY="middle"
         >
           {initialState.name}
-        </Text>
+        </Text>}
       </Billboard>
 
       {/* Boneco 3D (Quaternius); enquanto carrega, o boneco de caixas */}
@@ -286,9 +356,85 @@ export function PlayerCharacter({
         }
       >
         <group ref={avatarYawRef} rotation={[0, initialState.dir, 0]}>
-          <Avatar look={look} stateRef={avatarState} weapon={(weapon ?? initialState.weapon) || null} />
+          <Avatar look={look} stateRef={avatarState} weapon={(weapon ?? initialState.weapon) || null} backItem={backItem || null} riot={police} lod={!!civilian} cheap={cheap} />
+          {police && <PoliceLetters />}
+          {held && <Handcuffs />}
         </group>
       </Suspense>
     </group>
+  );
+}
+
+/** Anel no chão e coluna de luz à volta do lutador em sequência; pulsa devagar. */
+function StreakAura({ strong }: { strong: boolean }) {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(({ clock }) => {
+    const g = ref.current;
+    if (!g) return;
+    const k = 1 + Math.sin(clock.elapsedTime * (strong ? 6 : 4)) * 0.08;
+    g.scale.set(k, 1, k);
+  });
+  const color = strong ? "#FF3B30" : "#FFB020";
+  return (
+    <group ref={ref}>
+      <mesh rotation-x={-Math.PI / 2} position-y={0.04}>
+        <ringGeometry args={[0.5, strong ? 0.85 : 0.72, 32]} />
+        <meshBasicMaterial color={color} transparent opacity={0.75} depthWrite={false} />
+      </mesh>
+      <mesh position-y={0.9}>
+        <cylinderGeometry args={[0.55, 0.62, 1.8, 20, 1, true]} />
+        <meshBasicMaterial color={color} transparent opacity={strong ? 0.22 : 0.13} side={THREE.DoubleSide} depthWrite={false} />
+      </mesh>
+    </group>
+  );
+}
+
+/** "P" branco grande no peito e nas costas da farda. */
+function PoliceLetters() {
+  return (
+    <>
+      <Text position={[0, 1.22, 0.2]} fontSize={0.3} color="#FFFFFF" anchorX="center" anchorY="middle" fontWeight={800}>
+        P
+      </Text>
+      <Text
+        position={[0, 1.25, -0.2]}
+        rotation={[0, Math.PI, 0]}
+        fontSize={0.34}
+        color="#FFFFFF"
+        anchorX="center"
+        anchorY="middle"
+        fontWeight={800}
+      >
+        P
+      </Text>
+    </>
+  );
+}
+
+/** Algemas: dois aros cinzentos à frente das mãos. */
+function Handcuffs() {
+  return (
+    <group position={[0, 0.95, 0.28]}>
+      {[-0.07, 0.07].map((x) => (
+        <mesh key={x} position={[x, 0, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.055, 0.014, 6, 14]} />
+          <meshBasicMaterial color="#cbd5e1" />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Anel no chão a piscar vermelho e azul por baixo dos agentes. */
+function SirenRing() {
+  const mat = useRef<THREE.MeshBasicMaterial>(null);
+  useFrame(({ clock }) => {
+    mat.current?.color.set(Math.floor(clock.elapsedTime * 6) % 2 === 0 ? "#EF4444" : "#3B82F6");
+  });
+  return (
+    <mesh rotation-x={-Math.PI / 2} position-y={0.035}>
+      <ringGeometry args={[0.42, 0.56, 18]} />
+      <meshBasicMaterial ref={mat} color="#EF4444" />
+    </mesh>
   );
 }

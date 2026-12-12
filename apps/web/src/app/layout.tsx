@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, Bungee } from "next/font/google";
+import { SocialToasts } from "@/components/social/SocialToasts";
 import "./globals.css";
 
 const bungee = Bungee({
@@ -42,6 +43,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col bg-surface-bg text-text-primary font-sans selection:bg-accent-yellow selection:text-text-dark">
         {children}
+        <SocialToasts />
       </body>
     </html>
   );

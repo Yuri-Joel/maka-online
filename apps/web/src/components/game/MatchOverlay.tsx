@@ -5,10 +5,12 @@
  */
 import type { MatchEndedMessage, Team } from "@maka/shared";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { friendActions } from "@/lib/api";
 import { TEAM_META } from "@/lib/playerSession";
 
 export type Overlay =
-  | { kind: "ended"; msg: MatchEndedMessage; myTeam: Team }
+  | { kind: "ended"; msg: MatchEndedMessage; myTeam: Team; myId: string; myUid: string }
   | { kind: "disconnected" }
   | null;
 
@@ -42,12 +44,25 @@ export function MatchOverlay({ overlay }: { overlay: Overlay }) {
     );
   }
 
-  const { msg, myTeam } = overlay;
-  const won = msg.winner === myTeam;
+  const { msg, myTeam, myId, myUid } = overlay;
   const draw = msg.winner === "draw";
+  const won = msg.winner === "player" ? msg.winnerId === myId : msg.winner === myTeam;
   const title = draw ? "Empate" : won ? "Ganhaste!" : "Perdeste";
-  const winnerText = msg.winner === "draw" ? "Ninguém ganhou desta vez." : `Ganhou: ${TEAM_META[msg.winner].label}`;
-  const reasonText = msg.reason === "time_up" ? "Acabou o tempo." : "Uma equipa ficou sem ninguém de pé.";
+  const winnerName = msg.scores.find((s) => s.id === msg.winnerId)?.name;
+  const winnerText =
+    msg.winner === "draw"
+      ? "Ninguém ganhou desta vez."
+      : msg.winner === "player"
+        ? `Ganhou: ${winnerName ?? "?"}`
+        : `Ganhou: ${TEAM_META[msg.winner].label}`;
+  const reasonText =
+    msg.reason === "time_up"
+      ? "Acabou o tempo: ganha quem fez mais KOs."
+      : msg.reason === "last_standing"
+        ? "Só ficou um de pé."
+        : msg.reason === "all_arrested"
+          ? "A polícia prendeu toda a gente."
+        : "Uma equipa ficou sem ninguém de pé.";
 
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/55">
@@ -58,6 +73,7 @@ export function MatchOverlay({ overlay }: { overlay: Overlay }) {
         </h2>
         <p className="mt-3 text-base font-extrabold text-candongueiro-white">{winnerText}</p>
         <p className="text-sm font-bold text-candongueiro-white/70">{reasonText}</p>
+        <Scoreboard msg={msg} myId={myId} myUid={myUid} />
         <div className="mt-6 flex justify-center gap-3">
           {/* recarrega a página: começa tudo do zero na sala nova, com os mesmos colegas */}
           <button
@@ -80,12 +96,73 @@ export function MatchOverlay({ overlay }: { overlay: Overlay }) {
   );
 }
 
-/** Faixa no topo para o jogador eliminado (continua a ver a partida). */
-export function OutBanner() {
+/** KOs de cada um (do melhor para o pior), com "Adicionar amigo" nos outros jogadores. */
+function Scoreboard({ msg, myId, myUid }: { msg: MatchEndedMessage; myId: string; myUid: string }) {
+  const [state, setState] = useState<Record<string, "sent" | "no">>({});
+  async function add(uid: string) {
+    const r = await friendActions.request(uid).catch(() => "error" as const);
+    setState((s) => ({ ...s, [uid]: r === "ok" ? "sent" : "no" }));
+  }
   return (
-    <div className="pointer-events-none absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-xl border-2 border-accent-red bg-candongueiro-navy/90 px-4 py-2 text-center">
-      <p className="font-display text-xl tracking-wider text-accent-red">Estás fora</p>
-      <p className="text-xs font-bold text-candongueiro-white/80">Ficaste sem vidas. Vê a partida até ao fim.</p>
+    <div className="mt-4 max-h-52 overflow-y-auto rounded-xl border border-white/15 bg-white/5 p-2 text-left">
+      <div className="flex px-1.5 pb-1 text-[11px] font-extrabold uppercase tracking-wider text-candongueiro-white/60">
+        <span className="flex-1">Jogador</span>
+        <span className="w-9 text-center">KOs</span>
+        <span className="w-9 text-center">Caiu</span>
+        <span className="w-11 text-center">XP</span>
+        <span className="w-28" />
+      </div>
+      <ul className="space-y-0.5">
+        {msg.scores.map((p, i) => {
+          const canAdd = !p.bot && p.uid && p.uid !== myUid;
+          return (
+            <li key={p.id} className={`flex items-center gap-2 rounded-lg px-1.5 py-1 ${p.id === myId ? "bg-accent-yellow/15" : ""}`}>
+              {/* em todos contra todos não há equipas: só o lugar */}
+              {msg.mode === "ffa" ? (
+                <span className="w-4 shrink-0 text-center text-xs font-extrabold text-candongueiro-white/60">{i + 1}</span>
+              ) : (
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: TEAM_META[p.team].primaryColor }} />
+              )}
+              <span className="min-w-0 flex-1 truncate text-sm font-bold text-candongueiro-white">
+                {p.name}
+                {p.bot && <span className="ml-1 text-[10px] font-extrabold text-candongueiro-white/50">BOT</span>}
+              </span>
+              <span className="w-9 text-center font-display text-sm text-accent-yellow">{p.kos}</span>
+              <span className="w-9 text-center text-sm font-bold text-candongueiro-white/70">{p.downs}</span>
+              <span className="w-11 text-center text-sm font-extrabold text-emerald-300">{p.bot ? "" : `+${p.xp}`}</span>
+              <span className="flex w-28 justify-end">
+                {canAdd &&
+                  (state[p.uid] === "sent" ? (
+                    <span className="text-[11px] font-bold text-emerald-300">Pedido enviado</span>
+                  ) : state[p.uid] === "no" ? (
+                    <span className="text-[11px] font-bold text-candongueiro-white/50">Não foi possível</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => add(p.uid)}
+                      className="rounded-lg bg-accent-yellow px-2 py-0.5 text-[11px] font-extrabold uppercase text-text-dark"
+                    >
+                      Adicionar amigo
+                    </button>
+                  ))}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** Faixa no topo para o jogador eliminado (continua a ver a partida). */
+export function OutBanner({ arrested = false, watching }: { arrested?: boolean; watching?: string }) {
+  return (
+    <div className="pointer-events-none absolute left-1/2 top-48 z-30 -translate-x-1/2 rounded-xl border-2 border-accent-red bg-candongueiro-navy/90 px-4 py-2 text-center">
+      <p className="font-display text-xl tracking-wider text-accent-red">{arrested ? "Foste preso" : "Estás fora"}</p>
+      <p className="text-xs font-bold text-candongueiro-white/80">
+        {arrested ? "A polícia levou-te." : "Ficaste sem vidas."} Vê a partida até ao fim
+        {watching ? `: estás a ver ${watching}.` : "."}
+      </p>
     </div>
   );
 }
@@ -108,12 +185,13 @@ export function DemoBanner() {
 
 const LEGEND: Array<[string, string]> = [
   ["W A S D / setas", "andar"],
-  ["J", "soco (carrega várias vezes: combo)"],
-  ["K", "pontapé"],
+  ["J", "soco ou golpe com a arma (combo)"],
   ["L", "agarrar e projectar"],
-  ["Espaço", "defender (manter)"],
-  ["E", "apanhar arma · comprar ou dar água"],
+  ["Q", "atirar (manter para ir mais longe)"],
+  ["Espaço", "defender · levantar o escudo (bidão, tábua)"],
+  ["E", "apanhar objecto · comprar ou dar água"],
   ["F3", "ver colisões (depuração)"],
+  ["F2", "ver desempenho: FPS (depuração)"],
 ];
 
 /** Controlos no início da partida (desaparece sozinho ao fim de 30 s). No telemóvel, os botões já dizem tudo. */

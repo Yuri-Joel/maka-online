@@ -7,13 +7,85 @@ datasource db {
   provider = "postgresql"
 }
 
+/// Jogador (convidado ou com conta). Um convidado que cria conta continua a ser a mesma linha (isGuest passa a false),
+/// por isso o nome, o XP e a aparência ficam.
 model Player {
-  id        String   @id @default(cuid())
-  nickname  String
-  isGuest   Boolean  @default(true)
-  xp        Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String        @id @default(cuid())
+  nickname    String
+  /// nicknameKey() de @maka/shared: minúsculas e sem acentos, para o nome ser único
+  nicknameKey String?       @unique
+  isGuest     Boolean       @default(true)
+  xp          Int           @default(0)
+  /// KOs e vitórias de sempre (ranking geral por KOs)
+  kos         Int           @default(0)
+  wins        Int           @default(0)
+  /// id de PROVINCES (@maka/shared), ou null
+  province    String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  avatar      AvatarConfig?
+  /// pedidos que fiz / bloqueios que fiz
+  friendsOut  Friendship[]  @relation("requester")
+  /// pedidos que recebi
+  friendsIn   Friendship[]  @relation("addressee")
+  matches     MatchStat[]
 
   @@index([createdAt])
+  @@index([xp])
+  @@index([kos])
+  @@index([province])
+}
+
+/// Resultado de um jogador numa partida (para os rankings da semana). Enviado pelo game-server.
+model MatchStat {
+  id        String   @id @default(cuid())
+  /// id da sala + instante do fim: a mesma partida não conta duas vezes
+  matchId   String
+  playerId  String
+  player    Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  mode      String
+  kos       Int
+  xp        Int
+  won       Boolean
+  createdAt DateTime @default(now())
+
+  @@unique([matchId, playerId])
+  @@index([createdAt])
+  @@index([playerId, createdAt])
+}
+
+/// Aparência do lutador: ids das opções de @maka/shared (avatar.ts). Validada na api antes de gravar.
+model AvatarConfig {
+  playerId  String   @id
+  player    Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  body      String
+  skin      String
+  shirt     String
+  pants     String
+  hat       String
+  footwear  String
+  accent    String
+  updatedAt DateTime @updatedAt
+}
+
+enum FriendshipStatus {
+  pending
+  accepted
+  blocked
+}
+
+/// Uma linha por par ordenado (requester → addressee). Regras em @maka/shared (friends.ts):
+/// pending = pedido por responder, accepted = amigos, blocked = requester bloqueou addressee.
+model Friendship {
+  id          String           @id @default(cuid())
+  requesterId String
+  requester   Player           @relation("requester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addresseeId String
+  addressee   Player           @relation("addressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+  status      FriendshipStatus
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId, status])
 }

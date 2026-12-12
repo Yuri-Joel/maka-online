@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ANIMS, MATCH_PHASES, TEAMS } from "./constants";
+import { GAME_MODES } from "./modes";
 import { MAP_IDS } from "./maps/types";
 import { NpcStateSchema, VehicleStateSchema } from "./world";
 import { WEAPON_KINDS, WeaponDropStateSchema } from "./weapons";
@@ -28,10 +29,41 @@ export const PlayerStateSchema = z.object({
   out: z.boolean(),
   /** tem uma garrafa de água na mão (para dar a um colega ou beber depois) */
   water: z.boolean(),
-  /** arma na mão; "" sem arma */
+  /** figurante (neutro para todos; ver crowd.ts) e o papel dele */
+  npc: z.boolean(),
+  npcRole: z.enum(["", "calm", "brawler", "runner", "thrower"]),
+  /** lugar ACTIVO do inventário (na mão); "" vazio. Ver inventory.ts */
   weapon: z.enum(["", ...WEAPON_KINDS]),
-  /** golpes que a arma ainda aguenta */
+  /** utilizações que o objecto activo ainda aguenta (golpes, vida do escudo ou balas) */
   weaponUses: z.int(),
+  /** quantos objectos iguais no lugar activo (pedras: até 3) */
+  weaponCount: z.int(),
+  /** lugar GUARDADO (às costas ou à cintura); "" vazio */
+  pocket: z.enum(["", ...WEAPON_KINDS]),
+  pocketUses: z.int(),
+  pocketCount: z.int(),
+  /** aparência em forma curta (encodeLook); vazio = escolhida pelo nome */
+  look: z.string(),
+  /** id da conta (Player.id da api), para "Adicionar amigo" no fim da partida */
+  uid: z.string(),
+  /** KOs que fez (tirou uma vida a um inimigo) e que sofreu */
+  kos: z.int(),
+  downs: z.int(),
+  /** ordem de entrada: a cor em todos contra todos (FFA_COLORS) */
+  slot: z.int(),
+  bot: z.boolean(),
+  /** id (na sala) do líder do esquadrão; "" para quem não é bot de esquadrão */
+  leaderId: z.string(),
+  /** nível do jogador (do bilhete de jogo; 1 nos bots e convidados sem XP) */
+  level: z.int(),
+  /** KOs seguidos sem cair (bónus de dano a partir de 3) */
+  streak: z.int(),
+  /** XP dos KOs desta partida (o de ganhar soma-se no fim) */
+  matchXp: z.int(),
+  /** agente da polícia (controlado pelo servidor; não conta para equipas nem pontuações) */
+  police: z.boolean(),
+  /** foi preso: saiu da partida e está a ver */
+  arrested: z.boolean(),
   /** muda a cada nova acção (golpe, agarrar, levar um golpe), para o cliente recomeçar a animação */
   actionId: z.int(),
 });
@@ -39,6 +71,19 @@ export type PlayerState = z.infer<typeof PlayerStateSchema>;
 
 export const StreetStateSchema = z.object({
   phase: z.enum(MATCH_PHASES),
+  mode: z.enum(GAME_MODES),
+  /** código da sala ("" se não tem) */
+  roomCode: z.string(),
+  /** polícia na rua (o MAKA chegou a 100%) */
+  /** partida especial com armas de fogo */
+  firearms: z.boolean(),
+  policeActive: z.boolean(),
+  /** id do PROCURADO ("" sem polícia) */
+  wantedId: z.string(),
+  /** contagem antes de começar (phase = "waiting"), em ms */
+  countdownMs: z.number(),
+  /** jogadores por equipa (modo team) ou bots por líder (squads) */
+  teamSize: z.int(),
   /** milissegundos que faltam (começa em 300 000) */
   timeLeftMs: z.number(),
   mapId: z.enum(MAP_IDS),
@@ -49,7 +94,7 @@ export const StreetStateSchema = z.object({
   /** nível de confusão (MAKA), 0..HEAT_MAX: sobe com cada golpe que acerta e desce com o tempo */
   heat: z.number(),
   /** vencedor quando phase = "ended"; "" durante a partida */
-  winner: z.enum(["", "red", "blue", "draw"]),
+  winner: z.enum(["", "red", "blue", "draw", "player"]),
   players: z.record(z.string(), PlayerStateSchema),
 });
 export type StreetState = z.infer<typeof StreetStateSchema>;

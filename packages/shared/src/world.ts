@@ -5,7 +5,8 @@
 import { z } from "zod";
 
 // ── Carros ────────────────────────────────────────────────────────────────
-export const VEHICLE_KINDS = ["candongueiro", "sedan", "suv", "truck"] as const;
+/** "police": só o carro da polícia (não aparece no trânsito). */
+export const VEHICLE_KINDS = ["candongueiro", "sedan", "suv", "truck", "police"] as const;
 export type VehicleKind = (typeof VEHICLE_KINDS)[number];
 
 /** Tamanho no chão (comprimento no sentido da marcha × largura), em metros. Usado na colisão e no visual. */
@@ -14,9 +15,10 @@ export const VEHICLE_SIZE: Record<VehicleKind, { length: number; width: number }
   sedan: { length: 4.2, width: 1.9 },
   suv: { length: 4.5, width: 2.0 },
   truck: { length: 5.6, width: 2.3 },
+  police: { length: 4.4, width: 2.0 },
 };
 /** Probabilidade de cada tipo (Luanda: muitos candongueiros). */
-export const VEHICLE_WEIGHTS: Record<VehicleKind, number> = { candongueiro: 0.45, sedan: 0.25, suv: 0.2, truck: 0.1 };
+export const VEHICLE_WEIGHTS: Record<VehicleKind, number> = { candongueiro: 0.45, sedan: 0.25, suv: 0.2, truck: 0.1, police: 0 };
 /** Ser atropelado: perde uma vida e é atirado para o lado. */
 export const VEHICLE_KNOCK_DISTANCE = 2.5;
 

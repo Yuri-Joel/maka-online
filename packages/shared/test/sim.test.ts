@@ -128,9 +128,9 @@ describe("direcção e soco", () => {
 });
 
 describe("InputMessageSchema", () => {
-  it("kick, grab e block são opcionais (false por omissão)", () => {
+  it("grab e block são opcionais (false por omissão)", () => {
     const r = InputMessageSchema.parse({ seq: 1, dx: 0, dz: 0, punch: true });
-    expect(r).toMatchObject({ kick: false, grab: false, block: false });
+    expect(r).toMatchObject({ grab: false, block: false });
   });
 
   it("aceita input válido e rejeita o resto", () => {

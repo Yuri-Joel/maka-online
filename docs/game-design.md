@@ -81,12 +81,11 @@ Números em `packages/shared/src/combat.ts`:
 | Soco esquerdo (`punch_l`) | 7 | 1,25 m | 90 ms | 260 ms |
 | Soco direito (`punch_r`) | 7 | 1,25 m | 90 ms | 260 ms |
 | Gancho, fim do combo (`hook`) | 14 + empurrão | 1,35 m | 160 ms | 420 ms |
-| Pontapé (`kick`) | 15 + empurrão | 1,6 m | 200 ms | 520 ms |
 | Agarrar e projectar (`grab`) | 18 + 1,2 s no chão | 1,15 m | 250 ms | 700 ms |
 - Combo: soco, soco, soco dentro de 450 ms entre golpes faz esquerda, direita, gancho. Carregar a meio de um soco guarda o seguinte.
 - Guarda (`block`): 30% do dano, só de frente, anda a 40%.
 - Sem fogo amigo. Fim da partida: uma equipa sem ninguém de pé, ou o tempo acaba (mais de pé, depois mais vidas, depois mais vida).
-- Teclado: WASD andar, J soco, K pontapé, L agarrar, Espaço guarda. Telemóvel: SOCO, PÉ, AGARRA, GUARDA.
+- Teclado: WASD andar, J soco, L agarrar, Q atirar, Espaço guarda, E apanhar/água. Telemóvel: SOCO, AGARRA, GUARDA, ATIRAR, ÁGUA. (O pontapé foi retirado.)
 
 ## Perguntas abertas
 1. A zungueira e os figurantes podem ser atacados?

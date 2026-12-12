@@ -18,7 +18,7 @@
  */
 import type { Obstacle } from "../constants";
 import type { Lane, MapDef, Point, Rect, StreetVisual } from "./types";
-import { BAIRRO_WEAPON_SPAWNS } from "../weapons";
+import { BAIRRO_ITEM_COUNTS, layoutItems } from "../itemSpawns";
 
 const W = 96;
 const D = 72;
@@ -44,6 +44,8 @@ const DIRT_ROAD = Z_STREETS[4]!;
 
 /** A praça ocupa o quarteirão entre T2/T3 e S2/S3. */
 const PLAZA: Rect = { x: -8, z: 1.5, width: 15, depth: 14 };
+/** Candongueiro parado (avariado) na borda leste da praça. */
+const PARKED_VAN: Point = { x: -1.8, z: 1.5 };
 
 /** PRNG determinístico (mulberry32): devolve números em [0, 1). */
 export function makeRng(seed: number): () => number {
@@ -163,6 +165,8 @@ function buildBairro(): MapDef {
     { id: "plaza-tree", kind: "tree", x: -13, z: -1, width: 1.4, depth: 1.4 },
     { id: "stall-1", kind: "stall", x: -8, z: 7.5, width: 2.4, depth: 1.2, look: { color: 2, seed: 0.3 } },
     { id: "stall-2", kind: "stall", x: -8, z: -4.8, width: 2.4, depth: 1.2, look: { color: 6, seed: 0.7 } },
+    // candongueiro avariado, parado na borda leste da praça (nas partidas especiais tem uma pistola em cima)
+    { id: "parked-candongueiro", kind: "candongueiro", x: PARKED_VAN.x, z: PARKED_VAN.z, width: 1.5, depth: 2.8 },
   );
 
   // Poças de lama nas ruas de terra (nunca no asfalto)
@@ -261,6 +265,13 @@ function buildBairro(): MapDef {
   ];
   const kept = obstacles.filter((o) => o.kind !== "house" || !clear.some((c) => overlaps(o, c)));
 
+  // Objectos no chão: espalhados pelas zonas (sempre a mesma disposição: semente fixa)
+  const weaponSpawns = layoutItems(
+    { id: "bairro", bounds: BOUNDS, obstacles: kept, lanes, spawnPoints },
+    BAIRRO_ITEM_COUNTS,
+    makeRng(0x41524d41), // "ARMA"
+  );
+
   return {
     id: "bairro",
     name: "Bairro",
@@ -271,8 +282,9 @@ function buildBairro(): MapDef {
     lanes,
     walkGraph: { nodes, edges },
     zungueiraRoute,
-    pedestrians: 7,
-    weaponSpawns: BAIRRO_WEAPON_SPAWNS,
+    pedestrians: 15, // figurantes (crowd.ts)
+    weaponSpawns,
+    firearmSpots: { pistola: { ...PARKED_VAN }, ak: { x: PLAZA.x, z: PLAZA.z } },
     streets,
     plaza: PLAZA,
     trees,

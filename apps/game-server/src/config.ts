@@ -4,6 +4,13 @@ const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().default(2567),
   JWT_SECRET: z.string().min(32, "JWT_SECRET tem de ter pelo menos 32 caracteres"),
+  /** api, para enviar o resultado das partidas (XP e rankings); vazio = não envia */
+  API_URL: z.string().default("http://localhost:4100"),
+  /** presença "em jogo" para os amigos (a api lê-a); vazio = não marca */
+  REDIS_URL: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v : undefined)),
 });
 export type Env = z.infer<typeof EnvSchema>;
 
