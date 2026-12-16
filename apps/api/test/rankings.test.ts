@@ -3,7 +3,7 @@ import { AUTH_COOKIE, RankingResponseSchema, levelFromXp } from "@maka/shared";
 import { signPlayerToken, signServiceToken, verifyPlayerToken } from "@maka/shared/server";
 import { buildApp } from "../src/app";
 import { memoryPresence } from "../src/presence";
-import { memoryFriends, memoryRepo, memoryStats } from "./memory";
+import { memoryFriends, memoryRepo, memoryStats, memoryCrews } from "./memory";
 
 const env = { NODE_ENV: "test" as const, JWT_SECRET: "r".repeat(40), WEB_ORIGIN: "http://localhost:3000", COOKIE_DOMAIN: undefined };
 
@@ -12,7 +12,7 @@ async function setup() {
   const now = () => clock;
   const players = memoryRepo();
   const stats = memoryStats(players, now);
-  const app = await buildApp({ env, players, friends: memoryFriends(players), presence: memoryPresence(), stats, logger: false, now });
+  const app = await buildApp({ env, players, friends: memoryFriends(players), presence: memoryPresence(), stats, crews: memoryCrews(players), logger: false, now });
   const login = async (nickname: string) => {
     const res = await app.inject({ method: "POST", url: "/auth/guest", payload: { nickname } });
     return { id: res.json().player.id as string, cookie: res.cookies.find((c) => c.name === AUTH_COOKIE)!.value };

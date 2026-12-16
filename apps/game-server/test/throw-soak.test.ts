@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BAIRRO_MAP, MAX_LIVES, TICK_MS, type InputMessage } from "@maka/shared";
 import { Player, WeaponDrop } from "../src/rooms/StreetState";
 import { createArsenal, tickArsenal } from "../src/rooms/arsenal";
@@ -10,9 +10,13 @@ import { enqueueInput, newRuntime, tickWorld, type PlayerRuntime, type World } f
  * Não pode haver posições inválidas, projécteis eternos nem objectos fora do mapa ou dentro de paredes.
  */
 describe("6 bots a atirar durante 5 minutos", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("corre sem estragar o mundo", () => {
     let seed = 7;
     const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    // o motor também usa Math.random (objectos, pontaria): com a mesma semente, o teste dá sempre o mesmo resultado
+    vi.spyOn(Math, "random").mockImplementation(rnd);
     const players = new Map<string, Player>();
     const runtime = new Map<string, PlayerRuntime>();
     BAIRRO_MAP.spawnPoints.slice(0, 6).forEach((s, i) => {
@@ -108,4 +112,42 @@ describe("6 bots a atirar durante 5 minutos", () => {
     expect(maxFlying).toBeLessThan(20);
     console.info(`[soak] ${JSON.stringify(count)}, no ar no máximo ${maxFlying}, objectos no chão ${drops.size}`);
   });
+});
+
+describe("atirar encostado a uma parede", () => {
+  // um jogador encostado à casa atira contra ela: o objecto não pode ir parar dentro da casa
+  // (o ponto de saída ficava dentro da parede e o bidão, ao ressaltar, entrava ainda mais)
+  for (const kind of ["bidao", "pedra", "pau"] as const) {
+    it(`${kind}: cai do lado de fora`, () => {
+      const house = BAIRRO_MAP.obstacles.find((o) => o.id === "house-31")!;
+      const players = new Map<string, Player>();
+      const runtime = new Map<string, PlayerRuntime>();
+      const p = new Player();
+      // encostado à face norte (z máximo), a olhar para a casa (-z)
+      Object.assign(p, { id: "a", name: "A", team: "red", x: house.x, z: house.z + house.depth / 2 + 0.36, dir: Math.PI });
+      Object.assign(p, { weapon: kind, weaponUses: kind === "pedra" ? 0 : 3, weaponCount: 1 });
+      players.set(p.id, p);
+      runtime.set(p.id, newRuntime("u"));
+      const world: World = { players, runtime, nowMs: 0, events: [], map: BAIRRO_MAP, throws: [] };
+      const drops = new Map<string, WeaponDrop>();
+      const ars = createArsenal(BAIRRO_MAP, drops);
+      for (const id of [...drops.keys()]) drops.delete(id);
+      const pj = createProjectiles();
+      let seq = 0;
+      for (let tick = 0; tick < 80; tick++) {
+        world.nowMs += TICK_MS;
+        const input: InputMessage = { seq: ++seq, dx: 0, dz: 0, punch: false, grab: false, block: false, use: false, swap: false, drop: false, fire: false };
+        if (tick === 2) Object.assign(input, { throw: 1, aimDir: Math.PI });
+        enqueueInput(p, runtime.get("a")!, input);
+        tickWorld(world);
+        tickProjectiles(world, pj, ars);
+        world.events.length = 0;
+      }
+      const loose = [...drops.values()];
+      expect(loose).toHaveLength(1);
+      const d = loose[0]!;
+      const inside = Math.abs(d.x - house.x) < house.width / 2 && Math.abs(d.z - house.z) < house.depth / 2;
+      expect(inside, `${kind} em (${d.x.toFixed(2)}, ${d.z.toFixed(2)})`).toBe(false);
+    });
+  }
 });

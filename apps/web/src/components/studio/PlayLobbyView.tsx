@@ -7,9 +7,6 @@ import {
   SQUAD_SIZE_DEFAULT,
   SQUAD_SIZE_MAX,
   SQUAD_SIZE_MIN,
-  TEAM_SIZE_DEFAULT,
-  TEAM_SIZE_MAX,
-  TEAM_SIZE_MIN,
   type BotDifficulty,
   type MapId,
   type Team,
@@ -17,7 +14,7 @@ import {
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AvatarAnim } from "@/components/game/avatar/Avatar";
 import {
   ChevronRightIcon,
@@ -32,21 +29,23 @@ import { StudioTopBar } from "@/components/studio/StudioTopBar";
 import { MapIllustration } from "@/components/ui/MapPicker";
 import { NicknameModal } from "@/components/ui/NicknameModal";
 import { LOBBY_MAP_CARDS, pickRandomLobbyMap } from "@/lib/mapsRegistry";
-import { TEAM_META, generateRoomCode } from "@/lib/playerSession";
+import { InstallAppButton } from "@/components/pwa/InstallAppButton";
+import { crewApi } from "@/lib/api";
+import { generateRoomCode } from "@/lib/playerSession";
 import { useStudioProfile } from "@/lib/useStudioProfile";
 
 const StudioBackdrop3D = dynamic(() => import("@/components/studio/StudioBackdrop3D"), {
   ssr: false,
 });
 
-type LobbyMode = "quick" | "team" | "squads";
+type LobbyMode = "quick" | "crew" | "squads";
 type MapSelection = MapId | "random";
 
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
 const MODE_OPTIONS: readonly { id: LobbyMode; title: string; subtitle: string; tag: string }[] = [
   { id: "quick", title: "Jogo Rápido", subtitle: "Todos contra todos · Entrada imediata", tag: "PÚBLICO" },
-  { id: "team", title: "Equipas", subtitle: "Candongueiro Azul vs Bairro Vermelho", tag: "EQUIPAS" },
+  { id: "crew", title: "Grupo contra Grupo", subtitle: "Modo amigos: o teu grupo contra os rivais", tag: "AMIGOS" },
   { id: "squads", title: "Esquadrões", subtitle: "1 contra 1 com esquadrão de bots", tag: "TÁTICO" },
 ];
 
@@ -63,7 +62,21 @@ export function PlayLobbyView() {
 
   const [mode, setMode] = useState<LobbyMode>("quick");
   const [selectedMap, setSelectedMap] = useState<MapSelection>("random");
-  const [teamSize, setTeamSize] = useState(TEAM_SIZE_DEFAULT);
+  /** grupo por que jogo (null = sozinho; undefined = ainda a carregar) */
+  const [crewName, setCrewName] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    crewApi
+      .mine()
+      .then((r) => {
+        if (!alive) return;
+        setCrewName(r.ok ? (r.data.crews.find((c) => c.id === r.data.activeCrewId)?.name ?? null) : null);
+      })
+      .catch(() => alive && setCrewName(null));
+    return () => {
+      alive = false;
+    };
+  }, []);
   const [squadSize, setSquadSize] = useState(SQUAD_SIZE_DEFAULT);
   const [difficulty, setDifficulty] = useState<BotDifficulty>("normal");
 
@@ -89,8 +102,13 @@ export function PlayLobbyView() {
     }
     const chosenMap = selectedMap === "random" ? pickRandomLobbyMap() : selectedMap;
     const code = generateRoomCode();
-    if (mode === "team") {
-      router.push(`/jogo?room=${code}&create=1&mode=team&size=${teamSize}&map=${chosenMap}`);
+    if (mode === "crew") {
+      // modo amigos: só entra quem tem grupo; começa com 2 grupos de 2 ou mais (crewsLobby no servidor)
+      if (!crewName) {
+        router.push("/grupos");
+        return;
+      }
+      router.push(`/jogo?room=${code}&create=1&mode=crews&map=${chosenMap}`);
       return;
     }
     router.push(
@@ -138,8 +156,8 @@ export function PlayLobbyView() {
   const activeModeTitle =
     mode === "quick"
       ? "JOGO RÁPIDO"
-      : mode === "team"
-        ? `EQUIPAS ${teamSize}v${teamSize}`
+      : mode === "crew"
+        ? "GRUPO CONTRA GRUPO"
         : `ESQUADRÕES · ${squadSize} BOTS`;
 
   const activeMapCard = selectedMap === "random" ? null : LOBBY_MAP_CARDS.find((m) => m.id === selectedMap);
@@ -177,7 +195,7 @@ export function PlayLobbyView() {
         <div className="pointer-events-auto max-w-md pt-1 sm:pt-3">
           <div className="inline-flex items-center gap-2 rounded-full bg-[#020B24]/55 px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.2em] text-accent-yellow backdrop-blur-sm">
             <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            Fila da Água · Luanda
+           · Luanda
           </div>
           <h1 className="mt-2 font-display text-4xl italic leading-none tracking-wide text-candongueiro-white drop-shadow-[0_4px_14px_rgba(2,11,36,0.65)] sm:text-5xl">
             MAKA <span className="text-accent-yellow">ONLINE</span>
@@ -215,8 +233,10 @@ export function PlayLobbyView() {
 
               <div className="flex items-center justify-between gap-2 bg-[#020B24]/55 px-3 py-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-white/75">
-                  {mode === "team"
-                    ? `Equipa ${profile.team === "blue" ? "Azul" : "Vermelha"}`
+                  {mode === "crew"
+                    ? crewName
+                      ? `Grupo: ${crewName}`
+                      : "Sem grupo: cria ou entra num"
                     : mode === "squads"
                       ? `Bots: ${BOT_DIFFICULTY_LABEL[difficulty]}`
                       : "Até 12 lutadores"}
@@ -269,9 +289,12 @@ export function PlayLobbyView() {
                 <span className="rounded bg-[#020B24]/75 px-2 py-0.5 text-[11px] font-extrabold text-accent-yellow backdrop-blur-xs">
                   NV {profile.level} · +{profile.bonusPct}% DANO
                 </span>
-                <span className="rounded bg-[#020B24]/75 px-2 py-0.5 text-[11px] font-bold text-white/85 backdrop-blur-xs">
-                  {TEAM_META[profile.team].label}
-                </span>
+                <Link
+                  href="/grupos"
+                  className="rounded bg-[#020B24]/75 px-2 py-0.5 text-[11px] font-bold text-white/85 backdrop-blur-xs hover:text-white"
+                >
+                  {crewName ? `GRUPO: ${crewName}` : crewName === null ? "SEM GRUPO · CRIAR" : "GRUPO…"}
+                </Link>
               </div>
             </div>
 
@@ -314,21 +337,10 @@ export function PlayLobbyView() {
       <StudioBottomBar
         left={
           <>
-            <span className="text-white/65">Equipa:</span>
-            {(["blue", "red"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => profile.updateTeam(t)}
-                aria-pressed={profile.team === t}
-                className={`flex items-center gap-1 rounded-full px-2 py-0.5 transition ${
-                  profile.team === t ? "bg-white/20 text-white" : "text-white/65 hover:text-white"
-                }`}
-              >
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: TEAM_META[t].primaryColor }} />
-                {t === "blue" ? "Azul" : "Vermelho"}
-              </button>
-            ))}
+            <span className="text-white/65">Grupo:</span>
+            <Link href="/grupos" className="rounded-full bg-white/15 px-2 py-0.5 text-white hover:bg-white/25">
+              {crewName ?? "nenhum"} · mudar
+            </Link>
             <span className="hidden text-white/30 sm:inline">|</span>
             <div className="hidden items-center gap-1 sm:flex">
               {POSES.map((p) => (
@@ -350,9 +362,14 @@ export function PlayLobbyView() {
           <>
             <span className="hidden text-white/65 sm:inline">Arrastar no fundo: Rodar 3D</span>
             <span className="hidden text-white/30 sm:inline">|</span>
+            <Link href="/ajuda" className="text-white/80 hover:text-accent-yellow">
+              Ajuda
+            </Link>
+            <span className="text-white/30">|</span>
             <Link href="/desenvolvedores" className="text-white/80 hover:text-accent-yellow">
               Desenvolvedores
             </Link>
+            <InstallAppButton />
           </>
         }
       />
@@ -417,42 +434,19 @@ export function PlayLobbyView() {
               </div>
 
               {/* Opções do Modo Selecionado */}
-              {mode === "team" && (
+              {mode === "crew" && (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#020B24]/55 px-4 py-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-white/70">Jogadores:</span>
-                    {range(TEAM_SIZE_MIN, TEAM_SIZE_MAX).map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() => setTeamSize(n)}
-                        className={`rounded-lg px-3 py-1 text-xs font-extrabold transition ${
-                          teamSize === n ? "bg-accent-yellow text-[#05163B]" : "bg-white/10 text-white hover:bg-white/20"
-                        }`}
-                      >
-                        {n}v{n}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-white/70">Equipa:</span>
-                    {(["blue", "red"] as const).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => profile.updateTeam(t)}
-                        className={`rounded-lg px-3 py-1 text-xs font-extrabold uppercase transition ${
-                          profile.team === t
-                            ? t === "blue"
-                              ? "bg-candongueiro-blue text-white ring-2 ring-white"
-                              : "bg-accent-red text-white ring-2 ring-white"
-                            : "bg-white/10 text-white/75 hover:text-white"
-                        }`}
-                      >
-                        {t === "blue" ? "Azul" : "Vermelha"}
-                      </button>
-                    ))}
-                  </div>
+                  <p className="text-xs font-semibold text-white/80">
+                    {crewName
+                      ? `Jogas pelo grupo ${crewName}. Cria a sala e manda o código: começa quando houver pelo menos 2 grupos com 2 jogadores cada (podem ser desiguais, 3 contra 2 também dá).`
+                      : "Para este modo precisas de um grupo: cria um (Os Tribal, A Maving…) ou entra no dos teus kambas. Em Grupos também convidas os teus amigos."}
+                  </p>
+                  <Link
+                    href="/grupos"
+                    className="rounded-lg bg-accent-yellow px-3 py-1 text-xs font-extrabold uppercase text-[#05163B]"
+                  >
+                    {crewName ? "Mudar de grupo" : "Criar grupo"}
+                  </Link>
                 </div>
               )}
 

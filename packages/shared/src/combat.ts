@@ -258,21 +258,23 @@ export const ITEMS: Record<ItemKind, ItemSpec> = {
   },
   pistola: {
     kind: "pistola",
-    label: "Pistola",
+    label: "38",
+    // revólver .38: 2 tambores de 6. Três tiros tiram uma vida (34 × 3 > 100).
     durability: 12,
     melee: null,
     thrown: { damage: 12, range: 9, speed: T.medium, knockback: K.normal, stunMs: 0, spin: true, trail: false, bounces: 0, breaks: false, shieldCost: 1 },
     shield: null,
-    gun: { damage: 20, intervalMs: 400, range: 15, auto: false, spreadDeg: 2, spreadPerShotDeg: 0, spreadMaxDeg: 2, spreadRecoverDegPerS: 0 },
+    gun: { damage: 34, intervalMs: 450, range: 15, auto: false, spreadDeg: 2, spreadPerShotDeg: 0, spreadMaxDeg: 2, spreadRecoverDegPerS: 0 },
   },
   ak: {
     kind: "ak",
-    label: "AK",
+    label: "AK-47",
+    // automática: 5 balas tiram uma vida, mas a dispersão abre a cada tiro
     durability: 30,
     melee: null,
     thrown: { damage: 12, range: 8, speed: T.medium, knockback: K.normal, stunMs: 0, spin: true, trail: false, bounces: 0, breaks: false, shieldCost: 1 },
     shield: null,
-    gun: { damage: 12, intervalMs: 125, range: 18, auto: true, spreadDeg: 2, spreadPerShotDeg: 1.5, spreadMaxDeg: 12, spreadRecoverDegPerS: 24 },
+    gun: { damage: 20, intervalMs: 125, range: 18, auto: true, spreadDeg: 2, spreadPerShotDeg: 1.5, spreadMaxDeg: 12, spreadRecoverDegPerS: 24 },
   },
 };
 

@@ -107,7 +107,7 @@ export const JoinOptionsSchema = z
     public: z.boolean().optional(),
     /** nível agrupado (levelBand): a entrada rápida tenta primeiro salas com jogadores parecidos */
     band: z.int().min(0).max(50).optional(),
-    /** só em desenvolvimento, para quem cria a sala: força a partida com armas de fogo */
+    /** obsoleto: agora há armas de fogo em todas as partidas (ignorado) */
     firearms: z.boolean().optional(),
   })
   .extend(RoomModeOptionsSchema.shape)
@@ -124,14 +124,19 @@ export const ScoreLineSchema = z.object({
   bot: z.boolean(),
   /** XP ganho nesta partida (KOs + jogar + ganhar); 0 nos bots */
   xp: z.int(),
+  /** grupo por que jogou (id e nome), se tinha */
+  crewId: z.string().optional(),
+  crew: z.string().optional(),
 });
 
 export const MatchEndedMessageSchema = z.object({
   /** time_up: acabaram os 5 min; team_eliminated: uma equipa ficou sem ninguém de pé; last_standing: só sobrou um */
   reason: z.enum(["time_up", "team_eliminated", "last_standing", "all_arrested"]),
-  /** "player" em todos contra todos (ver winnerId) */
-  winner: z.enum([...TEAMS, "draw", "player"]),
+  /** "player" em todos contra todos (ver winnerId); "crew" quando ganha um grupo (winnerCrewId, winnerCrew) */
+  winner: z.enum([...TEAMS, "draw", "player", "crew"]),
   winnerId: z.string().optional(),
+  winnerCrewId: z.string().optional(),
+  winnerCrew: z.string().optional(),
   mode: z.enum(GAME_MODES),
   /** KOs de cada um, do melhor para o pior */
   scores: z.array(ScoreLineSchema),
@@ -233,7 +238,7 @@ export type OrderMessage = z.infer<typeof OrderMessageSchema>;
  * reinforce: chegou um agente de reforço. leave: a polícia foi-se embora.
  */
 export const PoliceMessageSchema = z.object({
-  type: z.enum(["start", "hold", "arrest", "ko", "reinforce", "leave"]),
+  type: z.enum(["start", "hold", "arrest", "ko", "reinforce", "leave", "rescue", "escalate"]),
   policeId: z.string().optional(),
   targetId: z.string().optional(),
   attackerId: z.string().optional(),
@@ -241,6 +246,10 @@ export const PoliceMessageSchema = z.object({
   count: z.int().optional(),
   x: z.number().optional(),
   z: z.number().optional(),
+  /** escalate: o nível novo (2 = SIC, 3 = militares) */
+  tier: z.int().min(1).max(3).optional(),
+  /** rescue: quem voltou ao jogo */
+  freed: z.array(z.string()).optional(),
 });
 export type PoliceMessage = z.infer<typeof PoliceMessageSchema>;
 

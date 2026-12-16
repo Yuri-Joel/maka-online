@@ -1,11 +1,11 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { NICKNAME_PROBLEM_TEXT, TEAMS, nicknameProblem, type Team } from "@maka/shared";
+import { NICKNAME_PROBLEM_TEXT, nicknameProblem, type Team } from "@maka/shared";
 import { useEffect, useState } from "react";
 import { CloseIcon } from "@/components/icons/MakaIcons";
 import { saveNickname } from "@/lib/api";
-import { TEAM_META, saveStoredSession } from "@/lib/playerSession";
+import { saveStoredSession } from "@/lib/playerSession";
 
 interface NicknameModalProps {
   open: boolean;
@@ -73,7 +73,7 @@ export function NicknameModal({
                 NOME DE CONVIDADO
               </Dialog.Title>
               <Dialog.Description className="mt-1 text-base font-medium text-text-muted">
-                Entrada rápida sem conta. Escolhe o teu apelido e a tua equipa.
+                Entrada rápida sem conta. Escolhe o teu apelido.
               </Dialog.Description>
             </div>
             <Dialog.Close
@@ -112,37 +112,9 @@ export function NicknameModal({
               )}
             </div>
 
-            <div>
-              <span className="block text-sm font-bold uppercase tracking-wider text-candongueiro-white">
-                Equipa (Cor da Roupa)
-              </span>
-              <div className="mt-2 grid grid-cols-2 gap-3">
-                {TEAMS.map((id) => {
-                  const t = TEAM_META[id];
-                  const active = team === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setTeam(id)}
-                      className={`flex items-center gap-3 rounded-xl border-3 px-3.5 py-3 text-left transition ${
-                        active
-                          ? "border-accent-yellow bg-candongueiro-blue-dark shadow-lg"
-                          : "border-white/20 bg-candongueiro-navy/70 hover:border-white/50"
-                      }`}
-                    >
-                      <span
-                        className="h-6 w-6 shrink-0 rounded-full border-2 border-white"
-                        style={{ backgroundColor: t.primaryColor }}
-                      />
-                      <span className="text-base font-bold leading-tight text-candongueiro-white">
-                        {t.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <p className="text-sm font-semibold text-candongueiro-white/75">
+              Sem equipas azul ou vermelha: joga sozinho ou com o teu grupo (cria-o em Grupos).
+            </p>
 
             <button
               type="submit"

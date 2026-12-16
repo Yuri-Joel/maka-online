@@ -29,6 +29,12 @@ model Player {
   /// pedidos que recebi
   friendsIn   Friendship[]  @relation("addressee")
   matches     MatchStat[]
+  /// grupos que criei (no máximo CREW_MAX_OWNED) e em que estou (no máximo CREW_MAX_JOINED)
+  crewsOwned  Crew[]        @relation("crewOwner")
+  crewsIn     CrewMember[]
+  /// grupo por que jogo (vai no bilhete de jogo); null = sozinho
+  activeCrewId String?
+  activeCrew   Crew?        @relation("activeCrew", fields: [activeCrewId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
   @@index([xp])
@@ -88,4 +94,30 @@ model Friendship {
 
   @@unique([requesterId, addresseeId])
   @@index([addresseeId, status])
+}
+
+/// Grupo de jogadores ("Os Tribal", "A Maving"…). Regras em @maka/shared (crews.ts).
+model Crew {
+  id        String       @id @default(cuid())
+  name      String
+  /// crewKey(): minúsculas e sem acentos, para o nome ser único
+  nameKey   String       @unique
+  ownerId   String
+  owner     Player       @relation("crewOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members   CrewMember[]
+  activeFor Player[]     @relation("activeCrew")
+  createdAt DateTime     @default(now())
+
+  @@index([ownerId])
+}
+
+model CrewMember {
+  crewId   String
+  crew     Crew     @relation(fields: [crewId], references: [id], onDelete: Cascade)
+  playerId String
+  player   Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  joinedAt DateTime @default(now())
+
+  @@id([crewId, playerId])
+  @@index([playerId])
 }

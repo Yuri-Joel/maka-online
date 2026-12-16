@@ -3,7 +3,7 @@
 /**
  * Ecrãs por cima do jogo: fim da partida (com "Novo jogo"), eliminado, ligação perdida e modo de treino sem servidor.
  */
-import type { MatchEndedMessage, Team } from "@maka/shared";
+import { crewColor, isFreeForAll, type MatchEndedMessage, type Team } from "@maka/shared";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { friendActions } from "@/lib/api";
@@ -46,7 +46,13 @@ export function MatchOverlay({ overlay }: { overlay: Overlay }) {
 
   const { msg, myTeam, myId, myUid } = overlay;
   const draw = msg.winner === "draw";
-  const won = msg.winner === "player" ? msg.winnerId === myId : msg.winner === myTeam;
+  const myCrewId = msg.scores.find((s) => s.id === myId)?.crewId;
+  const won =
+    msg.winner === "player"
+      ? msg.winnerId === myId
+      : msg.winner === "crew"
+        ? !!myCrewId && myCrewId === msg.winnerCrewId
+        : msg.winner === myTeam;
   const title = draw ? "Empate" : won ? "Ganhaste!" : "Perdeste";
   const winnerName = msg.scores.find((s) => s.id === msg.winnerId)?.name;
   const winnerText =
@@ -54,12 +60,14 @@ export function MatchOverlay({ overlay }: { overlay: Overlay }) {
       ? "Ninguém ganhou desta vez."
       : msg.winner === "player"
         ? `Ganhou: ${winnerName ?? "?"}`
-        : `Ganhou: ${TEAM_META[msg.winner].label}`;
+        : msg.winner === "crew"
+          ? `Ganhou o grupo: ${msg.winnerCrew ?? "?"}`
+          : `Ganhou: ${TEAM_META[msg.winner].label}`;
   const reasonText =
     msg.reason === "time_up"
       ? "Acabou o tempo: ganha quem fez mais KOs."
       : msg.reason === "last_standing"
-        ? "Só ficou um de pé."
+        ? "Só ficou um lado de pé."
         : msg.reason === "all_arrested"
           ? "A polícia prendeu toda a gente."
         : "Uma equipa ficou sem ninguém de pé.";
@@ -82,7 +90,8 @@ export function MatchOverlay({ overlay }: { overlay: Overlay }) {
             onClick={() => {
               // de propósito: recarregar limpa o estado do jogo e a ligação antiga
               // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-              window.location.href = `/jogo?room=${msg.nextRoomCode}`;
+              // o mesmo modo (esquadrões continua esquadrões); quem chegar primeiro cria a sala
+              window.location.href = `/jogo?room=${msg.nextRoomCode}&mode=${msg.mode}`;
             }}
           >
             Novo jogo
@@ -118,7 +127,7 @@ function Scoreboard({ msg, myId, myUid }: { msg: MatchEndedMessage; myId: string
           return (
             <li key={p.id} className={`flex items-center gap-2 rounded-lg px-1.5 py-1 ${p.id === myId ? "bg-accent-yellow/15" : ""}`}>
               {/* em todos contra todos não há equipas: só o lugar */}
-              {msg.mode === "ffa" ? (
+              {isFreeForAll(msg.mode) ? (
                 <span className="w-4 shrink-0 text-center text-xs font-extrabold text-candongueiro-white/60">{i + 1}</span>
               ) : (
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: TEAM_META[p.team].primaryColor }} />
@@ -126,6 +135,11 @@ function Scoreboard({ msg, myId, myUid }: { msg: MatchEndedMessage; myId: string
               <span className="min-w-0 flex-1 truncate text-sm font-bold text-candongueiro-white">
                 {p.name}
                 {p.bot && <span className="ml-1 text-[10px] font-extrabold text-candongueiro-white/50">BOT</span>}
+                {p.crew && (
+                  <span className="ml-1.5 text-[10px] font-extrabold uppercase" style={{ color: crewColor(p.crewId ?? "") }}>
+                    {p.crew}
+                  </span>
+                )}
               </span>
               <span className="w-9 text-center font-display text-sm text-accent-yellow">{p.kos}</span>
               <span className="w-9 text-center text-sm font-bold text-candongueiro-white/70">{p.downs}</span>
@@ -190,6 +204,9 @@ const LEGEND: Array<[string, string]> = [
   ["Q", "atirar (manter para ir mais longe)"],
   ["Espaço", "defender · levantar o escudo (bidão, tábua)"],
   ["E", "apanhar objecto · comprar ou dar água"],
+  ["R · G", "trocar o objecto da mão · largá-lo"],
+  ["Clique esq. · dir.", "soco/disparo · defender"],
+  ["T", "chat"],
   ["V", "mudar visão (Atual / 2ª Pessoa / 1ª Pessoa)"],
   ["M", "mostrar ou esconder mapa"],
   ["F3", "ver colisões (depuração)"],
@@ -214,6 +231,10 @@ export function ControlsLegend({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </dl>
+      {/* separador novo: não sai da partida */}
+      <a href="/ajuda" target="_blank" rel="noopener" className="mt-2 block text-xs font-extrabold text-accent-yellow underline">
+        Ajuda completa (regras, armas, polícia…)
+      </a>
     </div>
   );
 }

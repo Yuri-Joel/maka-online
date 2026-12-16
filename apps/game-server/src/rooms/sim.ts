@@ -58,7 +58,10 @@ import {
   type SpawnOther,
   koXp,
   XP_POLICE_KO,
+  POLICE_TIER_XP_FACTOR,
+  type PoliceTier,
   XP_NPC_KO,
+  onRoad,
 } from "@maka/shared";
 import type { Player } from "./StreetState";
 
@@ -329,7 +332,7 @@ function applyInputs(world: World, player: Player, rt: PlayerRuntime, now: numbe
         rt.action!.aimDir = input.aimDir;
         player.dir = input.aimDir;
       }
-    } else if (loadedGun(player.weapon, player.weaponUses) && !player.police) {
+    } else if (loadedGun(player.weapon, player.weaponUses)) {
       // arma de fogo com balas: J dispara (a AK enquanto estiver premido)
       const gun = ITEMS[player.weapon as ItemKind].gun!;
       if ((input.punch || (gun.auto && input.fire)) && !rt.action && now >= rt.nextShotAt) {
@@ -399,7 +402,9 @@ export function allies(world: Pick<World, "ffa">, a: Player, b: Player): boolean
   if (a.npc || b.npc) return false;
   // a polícia é contra todos (e os agentes são colegas uns dos outros)
   if (a.police || b.police) return a.police && b.police;
-  return !world.ffa && a.team === b.team;
+  // todos contra todos: só os do mesmo grupo estão do mesmo lado
+  if (world.ffa) return !!a.crewId && a.crewId === b.crewId;
+  return a.team === b.team;
 }
 
 /** A ajuda de mira pode escolher p? (os figurantes só quando estão a lutar) */
@@ -431,15 +436,21 @@ export function creditKos(
     t.streak = 0;
     const a = ev.kind === "car" ? undefined : world.players.get(ev.attackerId);
     if (t.npc) {
-      // figurante KO: um pouco de XP para quem o derrubou (nem KO nem sequência)
+      // figurante KO: um pouco de XP para quem o derrubou; não conta no placar, mas conta para a sequência (aura)
       const ok = a && a !== t && !a.police && !a.npc;
-      if (ok) a.matchXp = Math.min(65535, a.matchXp + XP_NPC_KO);
+      if (ok) {
+        a.matchXp = Math.min(65535, a.matchXp + XP_NPC_KO);
+        a.streak = Math.min(255, a.streak + 1);
+      }
       out.push({ attackerId: ok ? ev.attackerId : null, targetId: ev.targetId });
       continue;
     }
     if (t.police) {
-      // agente KO: XP para quem o derrubou (não conta como KO no ranking nem na sequência)
-      if (a && !a.police) a.matchXp = Math.min(65535, a.matchXp + XP_POLICE_KO);
+      // agente KO: XP para quem o derrubou (não conta como KO no ranking, mas conta para a sequência)
+      if (a && !a.police && !a.npc) {
+        a.matchXp = Math.min(65535, a.matchXp + Math.round(XP_POLICE_KO * (POLICE_TIER_XP_FACTOR[(t.policeTier || 1) as PoliceTier] ?? 1)));
+        a.streak = Math.min(255, a.streak + 1);
+      }
       out.push({ attackerId: a && !a.police ? ev.attackerId : null, targetId: ev.targetId });
       continue;
     }
@@ -746,6 +757,27 @@ export function freeSpotNear(map: MapDef, x: number, z: number): { x: number; z:
     }
   }
   return { x, z };
+}
+
+/**
+ * Como freeSpotNear, mas também longe da estrada (onRoad) e a procurar até ~8 m: para pôr alguém de pé onde os
+ * carros não passam (por exemplo, o preso resgatado ao lado do agente, que pode estar junto ao carro da polícia).
+ */
+export function safeSpotNear(map: MapDef, x: number, z: number): { x: number; z: number } {
+  const b = map.bounds;
+  for (let r = 1.2; r <= 8; r += 0.7) {
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const p = { x: x + Math.sin(a) * r, z: z + Math.cos(a) * r };
+      if (p.x < b.minX + 1 || p.x > b.maxX - 1 || p.z < b.minZ + 1 || p.z > b.maxZ - 1) continue;
+      if (onRoad(p, map.lanes)) continue;
+      const blocked = map.obstacles.some(
+        (o) => Math.abs(p.x - o.x) < o.width / 2 + PLAYER_RADIUS && Math.abs(p.z - o.z) < o.depth / 2 + PLAYER_RADIUS,
+      );
+      if (!blocked) return p;
+    }
+  }
+  return freeSpotNear(map, x, z);
 }
 
 export function cancelAction(rt: PlayerRuntime) {

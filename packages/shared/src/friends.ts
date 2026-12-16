@@ -175,6 +175,13 @@ export const NotificationSchema = z.discriminatedUnion("type", [
     roomCode: RoomCodeSchema,
     mapId: z.enum(MAP_IDS).optional(),
   }),
+  /** um amigo convidou-me para o grupo dele */
+  z.object({
+    type: z.literal("crew_invite"),
+    from: PlayerCardSchema,
+    crewId: z.string(),
+    crewName: z.string(),
+  }),
   z.object({
     type: z.literal("presence"),
     playerId: z.string(),

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { SQUAD_ORDERS, SQUAD_ORDER_LABEL, type SquadOrder } from "@maka/shared";
 import { FistIcon, RotatePhoneIcon } from "@/components/icons/MakaIcons";
+import { isTouchDevice } from "@/components/game/QualityMonitor";
 
 interface MobileControlsProps {
   onMoveVector: (dx: number, dz: number) => void;
@@ -28,7 +29,32 @@ interface MobileControlsProps {
   gunLoaded?: boolean;
   /** esquadrões: ordens ao esquadrão (Segue-me, Ataca, Defende) */
   onOrder?: (order: SquadOrder) => void;
+  /** 1ª/2ª pessoa: arrastar o dedo do lado direito roda a câmara (píxeis na horizontal) */
+  onLook?: (dxPx: number) => void;
 }
+
+/** vibração curta (Android); o iOS ignora */
+function buzz(ms = 12) {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    // sem vibração
+  }
+}
+
+/** a página já está instalada como app (PWA) */
+function isStandalone(): boolean {
+  return (
+    window.matchMedia?.("(display-mode: fullscreen)").matches ||
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
+}
+
+/** margem das bordas, contando com o entalhe do ecrã (safe area) */
+const EDGE = 14;
+const right = (px: number) => `calc(${px + EDGE}px + env(safe-area-inset-right))`;
+const bottom = (px: number) => `calc(${px + EDGE}px + env(safe-area-inset-bottom))`;
 
 export function MobileControls({
   onMoveVector,
@@ -44,31 +70,34 @@ export function MobileControls({
   onFire,
   gunLoaded,
   onOrder,
+  onLook,
 }: MobileControlsProps) {
   const zoneRef = useRef<HTMLDivElement>(null);
-  const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [touch, setTouch] = useState(false);
   const [isPortrait, setIsPortrait] = useState(false);
+  const [fullscreen, setFullscreen] = useState(true);
 
   useEffect(() => {
-    const checkDevice = () => {
-      const hasTouch =
-        "ontouchstart" in window || navigator.maxTouchPoints > 0;
-      setIsTouchDevice(hasTouch);
-      setIsPortrait(hasTouch && window.innerHeight > window.innerWidth);
+    const check = () => {
+      const t = isTouchDevice() || "ontouchstart" in window;
+      setTouch(t);
+      setIsPortrait(t && window.innerHeight > window.innerWidth);
+      setFullscreen(!!document.fullscreenElement || isStandalone() || !document.documentElement.requestFullscreen);
     };
-
-    checkDevice();
-    window.addEventListener("resize", checkDevice);
-    window.addEventListener("orientationchange", checkDevice);
+    check();
+    window.addEventListener("resize", check);
+    window.addEventListener("orientationchange", check);
+    document.addEventListener("fullscreenchange", check);
     return () => {
-      window.removeEventListener("resize", checkDevice);
-      window.removeEventListener("orientationchange", checkDevice);
+      window.removeEventListener("resize", check);
+      window.removeEventListener("orientationchange", check);
+      document.removeEventListener("fullscreenchange", check);
     };
   }, []);
 
+  // Joystick dinâmico: aparece onde o polegar toca, em qualquer sítio da metade esquerda do ecrã
   useEffect(() => {
-    if (!isTouchDevice || !zoneRef.current) return;
-
+    if (!touch || !zoneRef.current) return;
     let manager: import("nipplejs").JoystickManager | null = null;
     let cancelled = false;
 
@@ -77,86 +106,103 @@ export function MobileControls({
       const nipplejs = mod.default ?? mod;
       manager = nipplejs.create({
         zone: zoneRef.current,
-        mode: "static",
-        position: { left: "78px", bottom: "78px" },
+        mode: "dynamic",
         color: "#FFD100",
-        size: 112,
+        size: 120,
+        threshold: 0.08,
+        fadeTime: 120,
       });
-
       manager.on("move", (_, data) => {
         if (!data.vector) return;
-        // Em Three.js: +X é direita, +Z é para baixo (sul), logo invertemos Y do joystick
-        onMoveVector(data.vector.x, -data.vector.y);
+        // zona morta pequena e resposta cheia a partir de 85% do raio (correr sem esticar o polegar até ao fim)
+        const len = Math.hypot(data.vector.x, data.vector.y);
+        if (len < 0.12) return onMoveVector(0, 0);
+        const k = Math.min(1, len / 0.85) / len;
+        // Em Three.js: +X é direita, +Z é para baixo (sul), logo invertemos o Y do joystick
+        onMoveVector(data.vector.x * k, -data.vector.y * k);
       });
-
-      manager.on("end", () => {
-        onMoveVector(0, 0);
-      });
+      manager.on("end", () => onMoveVector(0, 0));
     });
 
     return () => {
       cancelled = true;
       manager?.destroy();
+      onMoveVector(0, 0);
     };
-  }, [isTouchDevice, onMoveVector]);
+  }, [touch, onMoveVector]);
 
-  async function handleTryLandscape() {
+  async function goFullscreen() {
     try {
-      await document.documentElement.requestFullscreen?.();
-      const orientation = screen.orientation as ScreenOrientation & {
-        lock?: (type: string) => Promise<void>;
-      };
+      await document.documentElement.requestFullscreen?.({ navigationUI: "hide" });
+      const orientation = screen.orientation as ScreenOrientation & { lock?: (type: string) => Promise<void> };
       await orientation.lock?.("landscape");
     } catch {
-      // Alguns browsers iOS/Android não permitem lock programático fora de PWA
+      // alguns browsers (iOS) não deixam: instalar a app (Adicionar ao ecrã principal) resolve
     }
   }
 
-  if (!isTouchDevice) return null;
+  if (!touch) return null;
 
   return (
     <>
-      {/* Aviso de Modo Paisagem em ecrãs verticais */}
+      {/* Aviso de modo paisagem em ecrãs verticais */}
       {isPortrait && (
         <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-candongueiro-navy/95 px-6 text-center backdrop-blur-sm">
           <RotatePhoneIcon className="h-16 w-16 animate-pulse text-accent-yellow" />
-          <h2 className="mt-4 font-display text-2xl tracking-wide text-candongueiro-white">
-            RODA O TELEMÓVEL
-          </h2>
+          <h2 className="mt-4 font-display text-2xl tracking-wide text-candongueiro-white">RODA O TELEMÓVEL</h2>
           <p className="mt-2 max-w-xs text-lg font-semibold text-text-muted">
-            O Maka Online joga-se em modo paisagem (horizontal) para controlares
-            melhor a fila da água.
+            O Maka Online joga-se deitado (horizontal): o polegar esquerdo anda, o direito bate.
           </p>
           <button
             type="button"
-            onClick={handleTryLandscape}
+            onClick={goFullscreen}
             className="mt-5 rounded-xl border-b-4 border-accent-yellow-dark bg-accent-yellow px-5 py-3 font-display text-base text-text-dark"
           >
-            ATIVAR PAISAGEM
+            ECRÃ INTEIRO + DEITADO
           </button>
+          <p className="mt-3 max-w-xs text-sm text-text-muted">
+            Dica: no menu do browser, &quot;Adicionar ao ecrã principal&quot; instala o jogo como app.
+          </p>
         </div>
       )}
 
-      {/* Joystick Virtual (Esquerda) */}
+      {/* Metade esquerda: joystick (aparece onde se toca) */}
       <div
         ref={zoneRef}
-        className="fixed bottom-0 left-0 z-20 h-44 w-44 touch-none select-none"
-        aria-label="Joystick de movimento"
+        className="fixed bottom-0 left-0 z-10 h-[78%] w-[46%] touch-none select-none"
+        style={{ WebkitTouchCallout: "none" }}
+        aria-label="Joystick de movimento: toca e arrasta na metade esquerda do ecrã"
       />
+
+      {/* Metade direita (por baixo dos botões): arrastar roda a câmara em 1ª/2ª pessoa */}
+      {onLook && <LookZone onLook={onLook} />}
+
+      {/* Ecrã inteiro (no browser, fora da app instalada) */}
+      {!fullscreen && !isPortrait && (
+        <button
+          type="button"
+          onClick={goFullscreen}
+          className="fixed left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/40 bg-black/55 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-white/90"
+          style={{ bottom: bottom(0) }}
+        >
+          Ecrã inteiro
+        </button>
+      )}
 
       {/* Esquadrões: três botões pequenos com as ordens, por cima dos botões de acção */}
       {onOrder && (
-        <div className="fixed bottom-56 right-4 z-20 flex select-none gap-1.5">
+        <div className="fixed z-20 flex select-none gap-1.5" style={{ right: right(0), bottom: bottom(250) }}>
           {SQUAD_ORDERS.map((o, i) => (
             <button
               key={o}
               type="button"
               onTouchStart={(e) => {
                 e.preventDefault();
+                buzz();
                 onOrder(o);
               }}
               onClick={() => onOrder(o)}
-              className="rounded-lg border-2 border-candongueiro-white/70 bg-candongueiro-navy/85 px-2 py-1 text-[10px] font-extrabold uppercase tracking-wide text-candongueiro-white active:scale-95"
+              className="touch-none rounded-lg border-2 border-candongueiro-white/70 bg-candongueiro-navy/85 px-2.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wide text-candongueiro-white active:scale-95"
             >
               {i + 1} {SQUAD_ORDER_LABEL[o]}
             </button>
@@ -164,129 +210,189 @@ export function MobileControls({
         </div>
       )}
 
-      {/* Botões de acção (direita): soco grande, e à volta agarrar, guarda, água e atirar */}
-      <div className="fixed bottom-6 right-6 z-20 select-none">
-        {onGrab && (
-          <ActionButton label="MOROTE" ariaLabel="Morote de Jiu-Jitsu (projectar)" className="absolute -top-20 right-0" onPress={onGrab} />
-        )}
-        {onUse && (
-          <button
-            type="button"
-            aria-label={nearWeaponLabel ? `Apanhar ${nearWeaponLabel}` : "Água: comprar, dar ou beber"}
-            onTouchStart={(e) => {
-              e.preventDefault();
-              onUse();
-            }}
-            onClick={onUse}
-            className={`absolute -left-36 bottom-2 flex h-12 w-12 items-center justify-center rounded-full border-4 font-display text-[10px] tracking-wider shadow-xl transition active:scale-95 ${
-              nearWeaponLabel
-                ? "animate-pulse border-accent-yellow bg-amber-500 text-text-dark"
-                : useHighlighted
-                  ? "animate-pulse border-accent-yellow bg-sky-500 text-white"
-                  : "border-candongueiro-white/70 bg-sky-900/80 text-sky-200"
-            }`}
-          >
-            {nearWeaponLabel ? "PEGAR" : "ÁGUA"}
-          </button>
-        )}
-        {onThrow && (
-          <button
-            type="button"
-            aria-label="Atirar: premir para carregar, largar para atirar"
-            onTouchStart={(e) => {
-              e.preventDefault();
-              onThrow(true);
-            }}
-            onTouchEnd={() => onThrow(false)}
-            onTouchCancel={() => onThrow(false)}
-            onMouseDown={() => onThrow(true)}
-            onMouseUp={() => onThrow(false)}
-            onMouseLeave={() => onThrow(false)}
-            className={`absolute -left-36 -top-12 flex h-14 w-14 items-center justify-center rounded-full border-4 font-display text-[10px] tracking-wider shadow-xl transition active:scale-95 ${
-              canThrow
-                ? "border-candongueiro-white bg-orange-500 text-white"
-                : "border-candongueiro-white/40 bg-orange-950/70 text-orange-200/50"
-            }`}
-          >
-            ATIRAR
-          </button>
-        )}
-        {onSwap && (
-          <button
-            type="button"
-            aria-label="Trocar o objecto da mão com o guardado"
-            onTouchStart={(e) => {
-              e.preventDefault();
-              onSwap();
-            }}
-            onMouseDown={onSwap}
-            className="absolute -left-52 top-4 flex h-11 w-11 items-center justify-center rounded-full border-2 border-candongueiro-white/70 bg-stone-800/85 font-display text-[9px] tracking-wider text-white shadow-xl transition active:scale-95"
-          >
-            TROCA
-          </button>
-        )}
-        {onBlock && (
-          <button
-            type="button"
-            aria-label="Guarda"
-            onTouchStart={(e) => {
-              e.preventDefault();
-              onBlock(true);
-            }}
-            onTouchEnd={() => onBlock(false)}
-            onTouchCancel={() => onBlock(false)}
-            onMouseDown={() => onBlock(true)}
-            onMouseUp={() => onBlock(false)}
-            onMouseLeave={() => onBlock(false)}
-            className="absolute -left-16 -top-16 flex h-14 w-14 items-center justify-center rounded-full border-4 border-candongueiro-white bg-candongueiro-blue font-display text-[10px] tracking-wider text-white shadow-xl transition active:scale-95"
-          >
-            GUARDA
-          </button>
-        )}
-        <button
-          type="button"
-          onTouchStart={(e) => {
-            e.preventDefault();
-            onPunch();
-            onFire?.(true);
-          }}
-          onTouchEnd={() => onFire?.(false)}
-          onTouchCancel={() => onFire?.(false)}
-          onClick={onPunch}
-          aria-label={gunLoaded ? "Disparar" : "Dar soco"}
-          className="flex h-20 w-20 flex-col items-center justify-center rounded-full border-4 border-candongueiro-white bg-accent-red text-white shadow-2xl transition active:scale-95"
+      {/* Botões de acção em arco à volta do SOCO (polegar direito) */}
+      <PadButton
+        size={92}
+        r={0}
+        b={0}
+        ariaLabel={gunLoaded ? "Disparar" : "Dar soco"}
+        className={`border-candongueiro-white text-white ${gunLoaded ? "bg-red-700" : "bg-accent-red"}`}
+        onDown={() => {
+          buzz(gunLoaded ? 20 : 12);
+          onPunch();
+          onFire?.(true);
+        }}
+        onUp={() => onFire?.(false)}
+      >
+        <FistIcon className="h-8 w-8" />
+        <span className="font-display text-xs tracking-wider">{gunLoaded ? "DISPARA" : "SOCO"}</span>
+      </PadButton>
+
+      {onBlock && (
+        <PadButton
+          size={66}
+          r={106}
+          b={2}
+          ariaLabel="Guarda"
+          className="border-candongueiro-white bg-candongueiro-blue text-white"
+          onDown={() => onBlock(true)}
+          onUp={() => onBlock(false)}
         >
-          <FistIcon className="h-8 w-8" />
-          <span className="font-display text-xs tracking-wider">{gunLoaded ? "DISPARA" : "SOCO"}</span>
-        </button>
-      </div>
+          <span className="font-display text-[10px] tracking-wider">GUARDA</span>
+        </PadButton>
+      )}
+
+      {onGrab && (
+        <PadButton
+          size={64}
+          r={14}
+          b={106}
+          ariaLabel="Morote de Jiu-Jitsu (projectar)"
+          className="border-candongueiro-white bg-accent-yellow text-text-dark"
+          onDown={() => {
+            buzz();
+            onGrab();
+          }}
+        >
+          <span className="font-display text-[10px] tracking-wider">MOROTE</span>
+        </PadButton>
+      )}
+
+      {onThrow && (
+        <PadButton
+          size={60}
+          r={96}
+          b={86}
+          ariaLabel="Atirar: premir para carregar, largar para atirar"
+          className={
+            canThrow
+              ? "border-candongueiro-white bg-orange-500 text-white"
+              : "border-candongueiro-white/40 bg-orange-950/70 text-orange-200/50"
+          }
+          onDown={() => onThrow(true)}
+          onUp={() => onThrow(false)}
+        >
+          <span className="font-display text-[10px] tracking-wider">ATIRAR</span>
+        </PadButton>
+      )}
+
+      {onUse && (
+        <PadButton
+          size={58}
+          r={186}
+          b={6}
+          ariaLabel={nearWeaponLabel ? `Apanhar ${nearWeaponLabel}` : "Água: comprar, dar ou beber"}
+          className={
+            nearWeaponLabel
+              ? "animate-pulse border-accent-yellow bg-amber-500 text-text-dark"
+              : useHighlighted
+                ? "animate-pulse border-accent-yellow bg-sky-500 text-white"
+                : "border-candongueiro-white/70 bg-sky-900/80 text-sky-200"
+          }
+          onDown={() => {
+            buzz();
+            onUse();
+          }}
+        >
+          <span className="font-display text-[10px] tracking-wider">{nearWeaponLabel ? "PEGAR" : "ÁGUA"}</span>
+        </PadButton>
+      )}
+
+      {onSwap && (
+        <PadButton
+          size={48}
+          r={176}
+          b={84}
+          ariaLabel="Trocar o objecto da mão com o guardado"
+          className="border-candongueiro-white/70 bg-stone-800/85 text-white"
+          onDown={() => {
+            buzz();
+            onSwap();
+          }}
+        >
+          <span className="font-display text-[9px] tracking-wider">TROCA</span>
+        </PadButton>
+      )}
     </>
   );
 }
 
-function ActionButton({
-  label,
+/**
+ * Botão redondo do comando. Usa pointer events com captura: cada dedo é seguido à parte (dá para andar, bater e
+ * defender ao mesmo tempo) e largar fora do botão também conta como largar.
+ */
+function PadButton({
+  size,
+  r,
+  b,
   ariaLabel,
   className,
-  onPress,
+  onDown,
+  onUp,
+  children,
 }: {
-  label: string;
+  size: number;
+  r: number;
+  b: number;
   ariaLabel: string;
   className: string;
-  onPress: () => void;
+  onDown: () => void;
+  onUp?: () => void;
+  children: ReactNode;
 }) {
+  const held = useRef(false);
+  const style: CSSProperties = { width: size, height: size, right: right(r), bottom: bottom(b), WebkitTouchCallout: "none" };
+  const release = () => {
+    if (!held.current) return;
+    held.current = false;
+    onUp?.();
+  };
   return (
     <button
       type="button"
       aria-label={ariaLabel}
-      onTouchStart={(e) => {
+      style={style}
+      onPointerDown={(e) => {
         e.preventDefault();
-        onPress();
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        held.current = true;
+        onDown();
       }}
-      onClick={onPress}
-      className={`${className} flex h-16 w-16 items-center justify-center rounded-full border-4 border-candongueiro-white bg-accent-yellow font-display text-xs tracking-wider text-text-dark shadow-xl transition active:scale-95`}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+      onContextMenu={(e) => e.preventDefault()}
+      className={`fixed z-20 flex touch-none select-none flex-col items-center justify-center rounded-full border-4 shadow-xl transition-transform active:scale-90 ${className}`}
     >
-      {label}
+      {children}
     </button>
+  );
+}
+
+/** Zona do lado direito (atrás dos botões): arrastar roda a câmara. Segue só o primeiro dedo que lá tocar. */
+function LookZone({ onLook }: { onLook: (dxPx: number) => void }) {
+  const finger = useRef<{ id: number; x: number } | null>(null);
+  return (
+    <div
+      className="fixed right-0 top-[18%] z-10 h-[82%] w-[54%] touch-none select-none"
+      aria-hidden
+      onPointerDown={(e) => {
+        if (finger.current) return;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        finger.current = { id: e.pointerId, x: e.clientX };
+      }}
+      onPointerMove={(e) => {
+        const f = finger.current;
+        if (!f || f.id !== e.pointerId) return;
+        onLook(e.clientX - f.x);
+        f.x = e.clientX;
+      }}
+      onPointerUp={(e) => {
+        if (finger.current?.id === e.pointerId) finger.current = null;
+      }}
+      onPointerCancel={() => {
+        finger.current = null;
+      }}
+    />
   );
 }

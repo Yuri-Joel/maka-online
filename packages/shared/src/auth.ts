@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AvatarConfigSchema } from "./avatar";
 import { NicknameSchema } from "./nickname";
+import { CrewClaimSchema } from "./crews";
 
 /** Cookie httpOnly com o JWT, definido pela api e lido pelo game-server. */
 export const AUTH_COOKIE = "maka_token";
@@ -17,6 +18,8 @@ export const TokenClaimsSchema = z.object({
   look: z.string().max(200).optional(),
   /** nível do jogador; só no bilhete de jogo (bónus de dano e matchmaking) */
   level: z.int().min(1).max(999).optional(),
+  /** grupo por que joga (o activo); só no bilhete de jogo */
+  crew: CrewClaimSchema.optional(),
 });
 export type TokenClaims = z.infer<typeof TokenClaimsSchema>;
 

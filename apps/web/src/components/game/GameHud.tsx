@@ -7,6 +7,7 @@ import {
   MAX_LIVES,
   MAX_PLAYERS,
   MODE_LABEL,
+  isFreeForAll,
   SQUAD_ORDERS,
   SQUAD_ORDER_LABEL,
   TEAM_MIN_PLAYERS,
@@ -30,6 +31,7 @@ import {
   ControlsIcon,
   ExitIcon,
   FlameIcon,
+  MusicIcon,
   SlidersIcon,
   TrophyIcon,
   UserIcon,
@@ -93,10 +95,14 @@ interface GameHudProps {
     countdownS: number;
     teamSize: number;
     counts: Record<Team, number>;
+    crews?: Array<{ crewId: string; name: string; count: number }>;
   };
   roster: HudRosterEntry[];
   quality: "high" | "low";
   onToggleQuality: () => void;
+  /** música de suspense ligada? */
+  musicOn?: boolean;
+  onToggleMusic?: () => void;
   onToggleLegend: () => void;
   cameraMode: CameraViewMode;
   onCycleCamera: () => void;
@@ -149,6 +155,8 @@ export function GameHud({
   roster,
   quality,
   onToggleQuality,
+  musicOn = true,
+  onToggleMusic,
   onToggleLegend,
   cameraMode,
   onCycleCamera,
@@ -323,7 +331,7 @@ export function GameHud({
             {status === "online" && (
               <div className="hidden items-center gap-1.5 rounded-full border border-white/25 bg-[#051024]/85 px-2.5 py-1 text-xs font-extrabold shadow-lg backdrop-blur-xs md:flex">
                 <TrophyIcon className="h-3.5 w-3.5 text-accent-yellow" />
-                {match.mode === "ffa" ? (
+                {isFreeForAll(match.mode) ? (
                   <span className="text-candongueiro-white">
                     {score.top[0] ? `${score.top[0].name} ${score.top[0].kos}` : `${score.mine} KOs`}
                   </span>
@@ -384,6 +392,19 @@ export function GameHud({
               accent="bg-[#081a38]/90 border-white/30 text-accent-yellow"
               icon={<SlidersIcon className="h-4 w-4" />}
             />
+            {onToggleMusic && (
+              <HudActionTile
+                label={musicOn ? "Música" : "Sem música"}
+                onClick={onToggleMusic}
+                accent={
+                  musicOn
+                    ? "bg-candongueiro-blue border-accent-yellow text-accent-yellow"
+                    : "bg-[#081a38]/90 border-white/30 text-white/75"
+                }
+                icon={<MusicIcon className="h-4 w-4" off={!musicOn} />}
+                title="Música de suspense (liga/desliga)"
+              />
+            )}
             <HudActionTile
               label="Teclas"
               onClick={onToggleLegend}
@@ -451,6 +472,13 @@ export function GameHud({
                           Vermelho {match.counts.red}/{match.teamSize} · Azul {match.counts.blue}/{match.teamSize}
                           <span className="block text-[10px] text-white/65">
                             Menos de {TEAM_MIN_PLAYERS} por lado passa a todos contra todos.
+                          </span>
+                        </p>
+                      ) : match.mode === "crews" ? (
+                        <p className="mt-0.5 text-[11px] font-bold">
+                          {(match.crews ?? []).map((c) => `${c.name} ${c.count}`).join(" · ") || "Ainda ninguém"}
+                          <span className="block text-[10px] text-white/65">
+                            Começa com 2 grupos de 2 ou mais jogadores.
                           </span>
                         </p>
                       ) : (

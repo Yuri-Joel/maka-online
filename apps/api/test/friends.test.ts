@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AUTH_COOKIE, NotificationSchema, type Notification } from "@maka/shared";
 import { buildApp } from "../src/app";
 import { memoryPresence } from "../src/presence";
-import { memoryFriends, memoryRepo, memoryStats } from "./memory";
+import { memoryFriends, memoryRepo, memoryStats, memoryCrews } from "./memory";
 
 const env = {
   NODE_ENV: "test" as const,
@@ -14,7 +14,7 @@ const env = {
 async function setup() {
   const players = memoryRepo();
   const presence = memoryPresence();
-  const app = await buildApp({ env, players, friends: memoryFriends(players), presence, stats: memoryStats(players), logger: false });
+  const app = await buildApp({ env, players, friends: memoryFriends(players), presence, stats: memoryStats(players), crews: memoryCrews(players), logger: false });
   /** cria um jogador e devolve o id e uma função para chamar a api com o cookie dele */
   async function user(nickname: string) {
     const res = await app.inject({ method: "POST", url: "/auth/guest", payload: { nickname } });

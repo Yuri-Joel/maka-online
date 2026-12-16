@@ -11,9 +11,14 @@ import {
   POLICE_REINFORCE_MS,
   POLICE_DOWN_REMOVE_MS,
   POLICE_MIN_EVENT_MS,
+  POLICE_ESCALATE_HEAT_EVERY_MS,
+  POLICE_ESCALATE_SPAWN,
+  POLICE_TIER_AT,
+  RESCUE_HP,
   TICK_MS,
   XP_POLICE_KO,
   policeLimit,
+  segmentRectHit,
   type MapDef,
   type PoliceMessage,
 } from "@maka/shared";
@@ -91,7 +96,8 @@ describe("polícia", () => {
     expect(s.heat()).toBe(HEAT_MAX); // KO de agente: +MAKA (já estava no máximo)
     expect(s.players.get("p0")!.matchXp).toBe(2 * XP_POLICE_KO);
     for (let t = 0; t < (POLICE_REINFORCE_MS + POLICE_DOWN_REMOVE_MS) / TICK_MS + 5; t++) {
-      s.setHeat(100);
+      // 99%: a polícia fica, mas sem MAKA preso nos 100% (que faria subir para a SIC, com mais agentes)
+      s.setHeat(99);
       s.tick();
       expect(s.officers().filter((o) => !o.out).length).toBeLessThanOrEqual(POLICE_MAX);
     }
@@ -143,6 +149,88 @@ describe("polícia", () => {
     expect(victim.arrested).toBe(true);
     expect(victim.out).toBe(true);
     expect(s.messages.some((m) => m.type === "arrest" && m.targetId === "p0")).toBe(true);
+  });
+
+  it("resgate: quem derruba o agente que prendeu alguém traz o preso de volta ao jogo", () => {
+    const s = setup(3, FILA_MAP, (i) => ({ x: i * 10, z: 0 }));
+    s.setHeat(99.5);
+    s.setHeat(100);
+    s.tick();
+    s.setHeat(99);
+    const cop = s.officers()[0]!;
+    const victim = s.players.get("p0")!;
+    const vrt = s.runtime.get("p0")!;
+    vrt.downUntil = s.world.nowMs + 5000;
+    vrt.respawnPending = true;
+    for (let t = 0; t < (ARREST_MS + 800) / TICK_MS && !victim.arrested; t++) {
+      Object.assign(cop, { x: victim.x, z: victim.z + 1 });
+      s.tick();
+    }
+    expect(victim.arrested).toBe(true);
+    const lives = victim.lives;
+    // um amigo derruba esse agente
+    s.world.events.push({ attackerId: "p1", targetId: cop.id, kind: "hook", damage: 100, blocked: false, lifeLost: true, eliminated: true, x: cop.x, z: cop.z });
+    cop.out = true;
+    s.tick();
+    expect(victim.arrested).toBe(false);
+    expect(victim.out).toBe(false);
+    expect(victim.hp).toBe(RESCUE_HP);
+    expect(victim.lives).toBe(Math.max(1, lives));
+    expect(Math.hypot(victim.x - cop.x, victim.z - cop.z)).toBeLessThan(4);
+    expect(s.messages.find((m) => m.type === "rescue")).toMatchObject({ attackerId: "p1", freed: ["p0"] });
+  });
+
+  it("muito alvoroço: sobe para SIC e depois militares, todos armados, e os armados disparam", () => {
+    const s = setup(6);
+    s.setHeat(100);
+    s.tick();
+    expect(s.force.tier).toBe(1);
+    expect(s.officers().every((o) => o.policeTier === 1 && o.weapon !== "pistola" && o.weapon !== "ak")).toBe(true);
+    // MAKA preso nos 100%: um ponto a cada 10 s
+    for (let t = 0; t < (POLICE_TIER_AT[2] * POLICE_ESCALATE_HEAT_EVERY_MS) / TICK_MS + 2; t++) {
+      s.setHeat(100);
+      s.tick();
+    }
+    expect(s.force.tier).toBe(2);
+    expect(s.messages.some((m) => m.type === "escalate" && m.tier === 2)).toBe(true);
+    expect(s.officers().some((o) => o.policeTier === 2)).toBe(true);
+    for (let t = 0; t < ((POLICE_TIER_AT[3] - POLICE_TIER_AT[2]) * POLICE_ESCALATE_HEAT_EVERY_MS) / TICK_MS + 2; t++) {
+      s.setHeat(100);
+      s.tick();
+    }
+    expect(s.force.tier).toBe(3);
+    const military = s.officers().filter((o) => o.policeTier === 3);
+    expect(military.length).toBeGreaterThanOrEqual(POLICE_ESCALATE_SPAWN);
+    expect(military.every((o) => o.weapon === "pistola" || o.weapon === "ak")).toBe(true);
+    // um militar com um lutador à vista, de pé: dispara (gasta balas)
+    // um militar de pé (não um que já foi derrubado e está à espera de ser levado)
+    const m = military.find((o) => !o.out && !s.force.removeAt.has(o.id) && s.world.nowMs >= s.runtime.get(o.id)!.downUntil)!;
+    expect(m).toBeDefined();
+    const target = s.players.get("p0")!;
+    for (const p of s.players.values()) if (p !== target && p !== m) p.out = true;
+    // num sítio aberto: o alvo num ponto de nascimento com 6 m livres a este (sem parede pelo meio, que impede o tiro)
+    const clear = (a: { x: number; z: number }, b: { x: number; z: number }) =>
+      !BAIRRO_MAP.obstacles.some((o) => segmentRectHit(a.x, a.z, b.x, b.z, o, 0.5));
+    const spot = BAIRRO_MAP.spawnPoints.find((sp) => clear(sp, { x: sp.x + 6, z: sp.z }))!;
+    expect(spot).toBeDefined();
+    const before = m.weaponUses;
+    for (let t = 0; t < 60; t++) {
+      Object.assign(target, { x: spot.x, z: spot.z });
+      Object.assign(m, { x: spot.x + 6, z: spot.z });
+      target.hp = 100;
+      s.setHeat(100);
+      s.tick();
+    }
+    expect(m.weaponUses).toBeLessThan(before);
+    // a polícia foi-se: volta ao nível 1
+    // (não sai a meio de uma prisão: espera que acabe)
+    s.force.startedAt = -POLICE_MIN_EVENT_MS;
+    for (let t = 0; t < 200 && s.force.active; t++) {
+      s.setHeat(0);
+      s.tick();
+    }
+    expect(s.force.active).toBe(false);
+    expect(s.force.tier).toBe(1);
   });
 
   it("vai-se embora quando a confusão acalma (depois de 30 s)", () => {

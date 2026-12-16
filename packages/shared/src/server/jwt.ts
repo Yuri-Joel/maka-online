@@ -23,6 +23,7 @@ export async function signPlayerToken(
     guest: claims.guest,
     ...(claims.look ? { look: claims.look } : {}),
     ...(claims.level ? { level: claims.level } : {}),
+    ...(claims.crew ? { crew: claims.crew } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(claims.sub)

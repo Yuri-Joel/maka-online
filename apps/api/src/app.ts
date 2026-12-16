@@ -19,8 +19,10 @@ import {
 import { signPlayerToken, verifyPlayerToken } from "@maka/shared/server";
 import { z } from "zod";
 import type { Env } from "./env";
+import { activeCrewClaim, registerCrews, type CrewRepo } from "./crews";
 import { registerFriends, type FriendRepo } from "./friends";
 import type { PresenceStore } from "./presence";
+import { registerFeedback, type Mailer } from "./feedback";
 import { registerRankings, type StatsRepo } from "./rankings";
 import { NICKNAME_TAKEN, avatarOf, randomGuestNickname, toPublic, type PlayerRecord, type PlayerRepo } from "./players";
 
@@ -33,12 +35,15 @@ export interface AppDeps {
   friends: FriendRepo;
   presence: PresenceStore;
   stats: StatsRepo;
+  crews: CrewRepo;
+  /** envia o email da avaliação (Resend); sem ele só fica no registo */
+  mailer?: Mailer;
   logger?: boolean;
   /** relógio (os testes dos rankings da semana trocam-no) */
   now?: () => Date;
 }
 
-export async function buildApp({ env, players, friends, presence, stats, logger = true, now }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ env, players, friends, presence, stats, crews, mailer, logger = true, now }: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({ logger, trustProxy: true });
 
   await app.register(cookie);
@@ -55,6 +60,8 @@ export async function buildApp({ env, players, friends, presence, stats, logger 
   await app.register(websocket);
   await registerFriends(app, { friends, presence, readClaims });
   await registerRankings(app, { stats, players, secret: env.JWT_SECRET, readClaims, now });
+  await registerCrews(app, { crews, friends, presence, readClaims });
+  await registerFeedback(app, { players, mailer, readClaims, now });
 
   app.get("/health", async () => ({ ok: true }));
 
@@ -149,6 +156,7 @@ export async function buildApp({ env, players, friends, presence, stats, logger 
           guest: player.isGuest,
           look: encodeLook(avatarOf(player)),
           level: levelFromXp(player.xp),
+          crew: await activeCrewClaim(crews, player.id),
         },
         env.JWT_SECRET,
         TICKET_MAX_AGE_S,

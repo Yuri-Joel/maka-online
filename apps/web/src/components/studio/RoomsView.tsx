@@ -4,7 +4,7 @@ import {
   BOT_DIFFICULTIES,
   BOT_DIFFICULTY_LABEL,
   DEFAULT_MODE,
-  GAME_MODES,
+  PLAYABLE_MODES,
   SQUAD_SIZE_DEFAULT,
   SQUAD_SIZE_MAX,
   SQUAD_SIZE_MIN,
@@ -32,14 +32,16 @@ import { useStudioProfile } from "@/lib/useStudioProfile";
 
 const MODE_SHORT: Record<GameMode, string> = {
   team: "Equipas",
-  ffa: "Todos contra todos",
+  ffa: "Todos contra todos (grupos)",
   squads: "1 contra 1 + bots",
+  crews: "Grupo contra grupo",
 };
 
 const MODE_HELP: Record<GameMode, string> = {
   team: `Vermelho contra azul. Começa ao fim de 60 s; com menos de ${TEAM_MIN_PLAYERS} por equipa, passa a todos contra todos.`,
-  ffa: "Cada um por si, até 12. Ganha quem fizer mais KOs em 5 minutos.",
+  ffa: "Até 12. Quem é do mesmo grupo luta do mesmo lado; o resto é rival. Ganha o lado com mais KOs em 5 minutos.",
   squads: "Dois jogadores, cada um com o seu esquadrão de bots. Teclas 1, 2 e 3 dão ordens.",
+  crews: "Modo amigos: cada um joga pelo seu grupo (escolhe-o em Grupos). Começa com pelo menos 2 grupos de 2 jogadores; os grupos podem ser desiguais. Ganha o grupo com mais KOs.",
 };
 
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
@@ -52,7 +54,7 @@ export function RoomsView() {
   const [joinCode, setJoinCode] = useState("");
   const [copied, setCopied] = useState(false);
   const [joinError, setJoinError] = useState("");
-  const [mode, setMode] = useState<GameMode>(DEFAULT_MODE);
+  const [mode, setMode] = useState<GameMode>("ffa");
   const [teamSize, setTeamSize] = useState(TEAM_SIZE_DEFAULT);
   const [squadSize, setSquadSize] = useState(SQUAD_SIZE_DEFAULT);
   const [difficulty, setDifficulty] = useState<BotDifficulty>("normal");
@@ -232,7 +234,7 @@ export function RoomsView() {
             <div className="space-y-2.5">
               <span className="text-xs font-extrabold uppercase tracking-widest text-white/70">Modo de Jogo</span>
               <div className="grid grid-cols-3 gap-2">
-                {GAME_MODES.map((m) => {
+                {PLAYABLE_MODES.map((m) => {
                   const active = mode === m;
                   return (
                     <button

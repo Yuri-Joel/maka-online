@@ -15,17 +15,25 @@ import {
   HEAT_DECAY_PER_S,
   HEAT_MAX,
   HEAT_PER_HIT,
-  FIREARMS_MATCH_EVERY,
-  FIREARMS_SPAWN_AFTER_MS,
   FIREARMS_NOTICE,
   FIREARMS_SPAWNED_NOTICE,
-  FIREARM_DROP_IDS,
+  FIREARM_WAVES_MS,
+  FIREARM_WAVE_KINDS,
   SHOT_HEAT,
   NPC_HIT_HEAT,
   NPC_KO_HEAT,
   QualityMessageSchema,
   isFighter,
-  isFirearmsMatch,
+  ffaSide,
+  firearmDropId,
+  isFreeForAll,
+  crewsLobbyStatus,
+  CREWS_MAX_PLAYERS,
+  CREWS_START_COUNTDOWN_MS,
+  CREW_REQUIRED_ERROR,
+  firearmSpots,
+  firearmWavesDue,
+  wonMatch,
   JoinOptionsSchema,
   MAX_PLAYERS,
   MAX_PLAYERS_PER_TEAM,
@@ -64,6 +72,7 @@ import {
   randomAvatar,
   resolveLobby,
   type GameMode,
+  type ItemKind,
   type NoticeMessage,
   type ScoreLine,
 } from "@maka/shared";
@@ -128,13 +137,20 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
   private chatSeq = 0;
 
   /** Tempos de espera (os testes encurtam-nos). */
-  static timing = { lobbyMs: LOBBY_COUNTDOWN_MS, squadWaitMs: SQUAD_WAIT_MS, quickFillMs: QUICK_FILL_AFTER_MS };
+  static timing = {
+    lobbyMs: LOBBY_COUNTDOWN_MS,
+    squadWaitMs: SQUAD_WAIT_MS,
+    quickFillMs: QUICK_FILL_AFTER_MS,
+    crewsStartMs: CREWS_START_COUNTDOWN_MS,
+  };
+  /** grupo contra grupo: a contagem para começar já está a correr (há grupos suficientes) */
+  private crewsArmed = false;
   /** sala pública (entrada rápida) */
   private isPublic = false;
   /** entrada rápida: tempo com um humano sozinho; null = os bots já entraram (corre uma vez por sala) */
   private quickFillWaitMs: number | null = 0;
-  /** armas de fogo: a cada `every` partidas, aparecem `delayMs` depois do início (os testes encurtam) */
-  static firearms = { every: FIREARMS_MATCH_EVERY, delayMs: FIREARMS_SPAWN_AFTER_MS };
+  /** armas de fogo: em todas as partidas, uma 38 e uma AK em cada vaga (ms desde o início; os testes encurtam) */
+  static firearms: { waves: readonly number[] } = { waves: FIREARM_WAVES_MS };
   /**
    * Contagem das partidas de um grupo: o "Novo jogo" leva todos para uma sala nova (nextRoomCode), por isso o número
    * da partida seguinte fica guardado com esse código. Salas públicas: contagem do processo.
@@ -142,7 +158,6 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
   private static chain = new Map<string, number>();
   private static publicMatches = 0;
   private matchNo = 1;
-  private forceFirearms = false;
   private crowd!: Crowd;
   private ball: BallState | null = null;
   private ballSyncMs = 0;
@@ -150,7 +165,8 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
   private lowQuality = new Set<string>();
   /** figurantes por sala (os testes põem 0 ou outro número); por omissão o do mapa */
   static crowdSize: number | undefined = undefined;
-  private firearmsSpawned = false;
+  /** vagas de armas de fogo que já apareceram nesta partida */
+  private firearmWaves = 0;
 
   /**
    * Corre antes do onJoin, no pedido de matchmaking. O token vem:
@@ -181,16 +197,22 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
       this.matchNo = StreetRoom.chain.get(this.state.roomCode) ?? 1;
       StreetRoom.chain.delete(this.state.roomCode);
     }
-    this.forceFirearms = env().NODE_ENV !== "production" && options.success && options.data.firearms === true;
     this.world = { players: this.state.players, runtime: this.runtime, nowMs: 0, events: [], map, log, friendlyFire, throws: [], items: [] };
+    // armas de fogo em todas as partidas (as salas que já começam a jogar não passam pelo startMatch)
+    this.state.firearms = StreetRoom.firearms.waves.length > 0;
 
     // modo: o de quem cria a sala (a entrada rápida é sempre todos contra todos)
     const o = options.success ? options.data : undefined;
     this.mode = o?.public ? "ffa" : (o?.mode ?? DEFAULT_MODE);
     this.isPublic = o?.public === true;
     this.state.mode = this.mode;
-    this.world.ffa = this.mode === "ffa";
-    if (this.mode === "team") {
+    this.world.ffa = isFreeForAll(this.mode);
+    if (this.mode === "crews") {
+      // espera até haver grupos suficientes (crewsLobby); a contagem só arranca quando houver
+      this.maxClients = CREWS_MAX_PLAYERS;
+      this.state.phase = "waiting";
+      this.state.countdownMs = 0;
+    } else if (this.mode === "team") {
       this.state.teamSize = o?.teamSize ?? TEAM_SIZE_DEFAULT;
       this.maxClients = this.state.teamSize * 2;
       this.state.phase = "waiting";
@@ -265,13 +287,15 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
         senderId: client.sessionId,
         senderName: p.name,
         team: p.team as Team,
-        channel: this.mode === "ffa" ? "room" : parsed.data.channel,
+        // em todos contra todos não há equipa; em grupo contra grupo, "equipa" = o meu grupo
+        channel: this.mode === "ffa" || (this.mode === "crews" && !p.crewId) ? "room" : parsed.data.channel,
         text: parsed.data.text,
         ts: now,
       };
       if (msg.channel === "team") {
+        const sameSide = (o: Player | undefined) => (this.mode === "crews" ? o?.crewId === p.crewId : o?.team === p.team);
         for (const c of this.clients) {
-          if (this.state.players.get(c.sessionId)?.team === p.team) {
+          if (sameSide(this.state.players.get(c.sessionId))) {
             c.send(MSG.chat, msg);
           }
         }
@@ -289,11 +313,26 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     for (const [oldId, rt] of this.runtime) {
       if (rt.userId === auth.sub) this.evict(oldId, { uid: auth.sub, newSessionId: client.sessionId });
     }
+    // grupo contra grupo: só com um grupo activo (o web mostra "escolhe o teu grupo")
+    if (this.mode === "crews" && !auth.crew) throw new Error(CREW_REQUIRED_ERROR);
     const options = JoinOptionsSchema.safeParse(rawOptions ?? {});
     const team =
       this.mode === "squads"
         ? this.squadTeam()
         : this.pickTeam(options.success ? options.data.team : undefined);
+
+    // esquadrões: quem chega depois de o líder bot ter entrado fica com o lugar dele (o esquadrão do bot sai, entra o seu)
+    let replacedBot = false;
+    if (this.mode === "squads") {
+      const chiefId = `bot:chefe:${team}`;
+      if (this.state.players.has(chiefId)) {
+        this.removeSquad(chiefId);
+        this.state.players.delete(chiefId);
+        this.runtime.delete(chiefId);
+        this.bots.brains.delete(chiefId);
+        replacedBot = true;
+      }
+    }
 
     const player = new Player();
     player.id = client.sessionId;
@@ -301,6 +340,8 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     // só passa uma aparência válida (o bilhete é assinado pela api, mas uma versão antiga pode trazer outra coisa)
     player.look = decodeLook(auth.look) ? auth.look! : "";
     player.uid = auth.sub;
+    player.crewId = auth.crew?.id ?? "";
+    player.crewName = auth.crew?.name ?? "";
     player.level = Math.min(255, Math.max(1, auth.level ?? 1));
     player.team = team;
     player.slot = this.nextSlot++ % 12;
@@ -316,6 +357,7 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     rt.infiniteLives = this.mode === "squads";
     this.runtime.set(client.sessionId, rt);
     if (this.mode === "squads") this.addSquad(client.sessionId);
+    if (replacedBot) this.notice({ kind: "bot_leader", text: `${auth.nickname} chegou e ficou com o lugar do líder bot!` });
     markInMatch(auth.sub, this.presenceMarker);
     // com a sala cheia (ou sem espera), começa já
     if (this.state.phase === "waiting") this.checkLobby();
@@ -401,23 +443,17 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     this.tickBall(dtMs);
     tickAmbient(this.world, this.ambient);
 
-    // partida especial: ao fim de 1 min aparecem a pistola (em cima do candongueiro) e a AK (meio da praça)
-    if (this.state.firearms && !this.firearmsSpawned && MATCH_DURATION_MS - this.state.timeLeftMs >= StreetRoom.firearms.delayMs) {
-      this.firearmsSpawned = true;
-      const spots = (this.world.map ?? MAPS[this.state.mapId]).firearmSpots;
-      if (spots) {
-        placeFirearm(this.arsenal, FIREARM_DROP_IDS.pistola, "pistola", spots.pistola.x, spots.pistola.z);
-        placeFirearm(this.arsenal, FIREARM_DROP_IDS.ak, "ak", spots.ak.x, spots.ak.z);
-        this.notice({ kind: "firearms_spawned", text: FIREARMS_SPAWNED_NOTICE });
-      }
-    }
+    // armas de fogo: em cada vaga, uma 38 e uma AK em sítios ao acaso do mapa
+    const due = this.state.firearms ? firearmWavesDue(MATCH_DURATION_MS - this.state.timeLeftMs, StreetRoom.firearms.waves) : 0;
+    while (this.firearmWaves < due) this.spawnFirearmWave(this.firearmWaves++);
 
     // MAKA: cada golpe entre jogadores que acerta aumenta a confusão; desce devagar
     // cada tiro: +SHOT_HEAT (os tiros que acertam não contam outra vez como golpe)
     let fightHits = 0;
     let npcHits = 0;
     let npcKos = 0;
-    const heatAdd = shots.length * SHOT_HEAT;
+    // os tiros da polícia não aumentam a confusão
+    const heatAdd = shots.filter((sh) => !this.state.players.get(sh.shooterId)?.police).length * SHOT_HEAT;
     for (const ev of this.world.events) {
       if (ev.kind === "car") continue;
       if (ev.kind === "shot") continue;
@@ -456,6 +492,7 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
       },
     });
     this.state.policeActive = this.police.active;
+    this.state.policeTier = this.police.active ? this.police.tier : 0;
     this.state.wantedId = this.police.wantedId;
     for (const m of this.police.messages) this.broadcast(MSG.police, m);
     this.police.messages.length = 0;
@@ -482,9 +519,9 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
       return this.endMatch("all_arrested");
     }
 
-    if (this.mode === "ffa") {
-      // último de pé (só depois de terem estado pelo menos dois a jogar)
-      const standing = fighters.filter((p) => !p.out).length;
+    if (isFreeForAll(this.mode)) {
+      // último lado de pé (um grupo conta como um lado; só depois de terem estado pelo menos dois lados a jogar)
+      const standing = new Set(fighters.filter((p) => !p.out).map(ffaSide)).size;
       this.ffaPeak = Math.max(this.ffaPeak, standing);
       if (this.ffaPeak >= 2 && standing <= 1) return this.endMatch("last_standing");
     } else if (this.teamsSeen.size === 2) {
@@ -499,6 +536,7 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
 
   /** Fim da espera: equipas (ou passa a todos contra todos) ou esquadrões (com um líder bot se faltar alguém). */
   private checkLobby() {
+    if (this.mode === "crews") return this.crewsLobby();
     const humans = [...this.state.players.values()].filter((p) => !p.bot);
     if (this.mode === "team") {
       const counts = { red: 0, blue: 0 };
@@ -533,9 +571,32 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     const id = `bot:chefe:${team}`;
     this.spawnBot(id, "Mais-Velho (bot)", team, "");
     this.addSquad(id);
-    void this.lock();
-    this.notice({ kind: "bot_leader", text: "O adversário não apareceu: um líder bot entra no lugar dele." });
+    // a sala NÃO fecha: se o adversário chegar atrasado (o código foi enviado a um amigo), fica com o lugar do bot
+    this.notice({ kind: "bot_leader", text: "O adversário ainda não chegou: um líder bot fica no lugar dele até ele entrar." });
     this.startMatch();
+  }
+
+  /**
+   * Grupo contra grupo: com grupos suficientes (CREWS_MIN_CREWS com CREWS_MIN_PER_CREW cada) arranca a contagem;
+   * se alguém sair e deixar de haver, a contagem pára e volta a esperar.
+   */
+  private crewsLobby() {
+    const status = crewsLobbyStatus([...this.state.players.values()].filter((p) => !p.bot && isFighter(p)));
+    if (!status.ready) {
+      this.crewsArmed = false;
+      this.state.countdownMs = 0;
+      return;
+    }
+    if (!this.crewsArmed) {
+      this.crewsArmed = true;
+      this.state.countdownMs = StreetRoom.timing.crewsStartMs;
+      this.notice({
+        kind: "match_started",
+        text: `Grupos prontos: ${status.crews.map((c) => `${c.name} (${c.count})`).join(" contra ")}. Começa daqui a ${Math.round(StreetRoom.timing.crewsStartMs / 1000)} s!`,
+      });
+      return;
+    }
+    if (this.state.countdownMs <= 0) this.startMatch();
   }
 
   /** Começa a partida: todos de novo cheios, nos pontos de nascimento, sem objectos nem KOs. */
@@ -545,10 +606,10 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     this.state.timeLeftMs = MATCH_DURATION_MS;
     this.heat = 0;
     this.state.heat = 0;
-    // partida especial com armas de fogo (a cada 5 do mesmo grupo)
     if (!this.state.roomCode) this.matchNo = ++StreetRoom.publicMatches;
-    this.state.firearms = this.forceFirearms || isFirearmsMatch(this.matchNo, StreetRoom.firearms.every);
-    this.firearmsSpawned = false;
+    // armas de fogo em todas as partidas (aparecem em vagas, ver tick)
+    this.state.firearms = StreetRoom.firearms.waves.length > 0;
+    this.firearmWaves = 0;
     const placed: Player[] = [];
     for (const [id, p] of this.state.players) {
       if (p.npc) continue;
@@ -570,7 +631,12 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
         rt.respawnPending = false;
       }
       // os bots começam ao pé do líder
-      const leader = p.leaderId ? this.state.players.get(p.leaderId) : undefined;
+      // os bots começam ao pé do líder; em grupo contra grupo, cada grupo começa junto
+      const leader = p.leaderId
+        ? this.state.players.get(p.leaderId)
+        : this.mode === "crews" && p.crewId
+          ? placed.find((o) => o.crewId === p.crewId)
+          : undefined;
       const spot =
         leader && placed.includes(leader) ? freeSpotNear(this.world.map!, leader.x, leader.z) : spawnFor(this.world, p, placed);
       p.x = spot.x;
@@ -579,6 +645,19 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     }
     this.notice({ kind: "match_started", text: `Começou: ${MODE_LABEL[this.mode].toLowerCase()}!` });
     if (this.state.firearms) this.notice({ kind: "firearms_match", text: FIREARMS_NOTICE });
+  }
+
+  /** Uma vaga de armas de fogo: uma de cada tipo, em sítios ao acaso, longe dos jogadores e uma da outra. */
+  private spawnFirearmWave(wave: number) {
+    const map = this.world.map ?? MAPS[this.state.mapId];
+    const players: { x: number; z: number }[] = [];
+    for (const [, p] of this.state.players) if (!p.out && !p.npc) players.push(p);
+    const items: { kind: ItemKind; x: number; z: number }[] = [];
+    for (const [, d] of this.state.weapons) items.push({ kind: d.kind as ItemKind, x: d.x, z: d.z });
+    const spots = firearmSpots(map, FIREARM_WAVE_KINDS, items, players, this.arsenal.rand);
+    for (const s of spots) placeFirearm(this.arsenal, firearmDropId(s.kind, wave), s.kind, s.x, s.z);
+    if (spots.length) this.notice({ kind: "firearms_spawned", text: FIREARMS_SPAWNED_NOTICE });
+    this.world.log?.(`armas de fogo (vaga ${wave + 1}): ${spots.map((s) => `${s.kind} em (${s.x.toFixed(1)}, ${s.z.toFixed(1)})`).join(", ")}`);
   }
 
   private notice(n: NoticeMessage) {
@@ -692,17 +771,27 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
   private endMatch(reason: MatchEndedMessage["reason"]) {
     const lines = [...this.state.players.values()]
       .filter(isFighter)
-      .map((p) => ({ uid: p.uid, id: p.id, name: p.name, team: p.team, kos: p.kos, downs: p.downs, bot: p.bot, xp: 0, koXp: p.matchXp }))
+      .map((p) => ({
+        uid: p.uid,
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        kos: p.kos,
+        downs: p.downs,
+        bot: p.bot,
+        xp: 0,
+        koXp: p.matchXp,
+        ...(p.crewId ? { crewId: p.crewId, crew: p.crewName } : {}),
+      }))
       .sort((a, b) => b.kos - a.kos || a.downs - b.downs);
     const result = matchResult(this.mode, lines);
     // XP: KOs + jogar até ao fim + ganhar (só quem tem conta; os bots não ganham XP)
     for (const l of lines) {
       if (l.bot || !l.uid) continue;
-      const won = result.winner === "player" ? result.winnerId === l.id : result.winner === l.team;
-      l.xp = matchXp(l.koXp, result.winner === "draw" ? "draw" : won ? "win" : "loss");
+      l.xp = matchXp(l.koXp, result.winner === "draw" ? "draw" : wonMatch(result, l) ? "win" : "loss");
     }
     const scores: ScoreLine[] = lines.map(({ koXp: _k, ...l }) => l);
-    const won = (l: ScoreLine) => (result.winner === "player" ? result.winnerId === l.id : result.winner === l.team);
+    const won = (l: ScoreLine) => wonMatch(result, l);
     void StreetRoom.reportResults({
       matchId: `${this.roomId}:${this.clock.currentTime | 0}`,
       mode: this.mode,

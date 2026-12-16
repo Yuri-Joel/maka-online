@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, Bungee } from "next/font/google";
+import { ServiceWorker } from "@/components/pwa/ServiceWorker";
 import { SocialToasts } from "@/components/social/SocialToasts";
 import "./globals.css";
 
@@ -19,8 +20,10 @@ const barlowCondensed = Barlow_Condensed({
 
 export const metadata: Metadata = {
   title: "Maka Online",
-  description:
-    "Jogo multiplayer 3D angolano, faz equipa e sobrevive à maka!",
+  description: "Jogo multiplayer 3D angolano: junta o teu grupo e sobrevive à maka!",
+  applicationName: "Maka Online",
+  appleWebApp: { capable: true, title: "Maka", statusBarStyle: "black-translucent" },
+  icons: { apple: "/icons/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {
@@ -28,6 +31,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  // ocupa também a zona do entalhe (os botões do jogo usam env(safe-area-inset-*))
+  viewportFit: "cover",
   themeColor: "#0057B8",
 };
 
@@ -44,6 +49,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-surface-bg text-text-primary font-sans selection:bg-accent-yellow selection:text-text-dark">
         {children}
         <SocialToasts />
+        <ServiceWorker />
       </body>
     </html>
   );

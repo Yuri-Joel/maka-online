@@ -3,7 +3,7 @@ import { AUTH_COOKIE, DEFAULT_AVATAR, decodeLook } from "@maka/shared";
 import { verifyPlayerToken } from "@maka/shared/server";
 import { buildApp } from "../src/app";
 import { memoryPresence } from "../src/presence";
-import { memoryFriends, memoryRepo, memoryStats } from "./memory";
+import { memoryFriends, memoryRepo, memoryStats, memoryCrews } from "./memory";
 
 const env = {
   NODE_ENV: "test" as const,
@@ -13,7 +13,7 @@ const env = {
 };
 
 function deps(players = memoryRepo()) {
-  return { players, friends: memoryFriends(players), presence: memoryPresence(), stats: memoryStats(players) };
+  return { players, friends: memoryFriends(players), presence: memoryPresence(), stats: memoryStats(players), crews: memoryCrews(players) };
 }
 
 async function login(app: Awaited<ReturnType<typeof buildApp>>, nickname: string) {

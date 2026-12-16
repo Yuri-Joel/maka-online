@@ -52,6 +52,10 @@ import {
   type Team,
   BOT_DIFFICULTIES,
   FFA_COLORS,
+  crewColor,
+  isFreeForAll,
+  crewsLobbyStatus,
+  CREW_REQUIRED_ERROR,
   GAME_MODES,
   SQUAD_ORDERS,
   SQUAD_ORDER_LABEL,
@@ -102,6 +106,8 @@ import { EntityStore } from "@/lib/entityStore";
 import { GameChat, type GameFeedEntry } from "@/components/game/GameChat";
 import { GameHud, type ConnectionStatus, type HudRosterEntry } from "@/components/game/GameHud";
 import { MobileControls } from "@/components/game/MobileControls";
+import { FeedbackModal, countMatchAndShouldAsk } from "@/components/ui/FeedbackModal";
+import { CrewRequired, CrewsLobbyBanner, type CrewsLobbyEntry } from "@/components/game/CrewsLobby";
 import { MatchOverlay, OutBanner, DemoBanner, type Overlay } from "@/components/game/MatchOverlay";
 import { PoliceSquad } from "@/components/game/PoliceSquad";
 import { WeaponPickups } from "@/components/game/WeaponProp";
@@ -110,6 +116,7 @@ import { DebugColliders } from "@/components/game/DebugColliders";
 import { ControlsLegend } from "@/components/game/MatchOverlay";
 import {
   addBlood,
+  audio,
   addPow,
   addShards,
   addShot,
@@ -120,7 +127,10 @@ import {
   playSiren,
   registerPoliceArrival,
   startMoroteThrow,
+  playCrowd,
 } from "@/lib/fx";
+import { playVoice, preloadVoices } from "@/lib/voice";
+import { musicEnabled, setMusicEnabled, setMusicMood, startMusic, stopMusic } from "@/lib/music";
 import { projectileStore } from "@/lib/projectiles";
 import { BloodFx, GlassShards, MoroteSlamRings, PowBursts, ThrowCharge, ThrownItems } from "@/components/game/ThrowFx";
 import { GunFx } from "@/components/game/GunFx";
@@ -133,6 +143,7 @@ import { INTERPOLATION_BUFFER_MS, PendingInputQueue, RemoteInterpolationBuffer }
 import { InviteSheet } from "@/components/social/InviteSheet";
 import { PoliceAlert } from "@/components/game/PoliceAlert";
 import { ensureGuest, getGameTicket } from "@/lib/api";
+import { replaceGameUrl } from "@/lib/gameUrl";
 import { findAvatarPreset, getStoredAvatarPresetId, matchAvatarPreset } from "@/lib/avatarCatalog";
 import { colyseusUrl } from "@/lib/serverUrls";
 import { TEAM_META, generateRoomCode, getStoredSession } from "@/lib/playerSession";
@@ -160,6 +171,8 @@ function toPlain(p: PlayerState, id: string): PlayerState {
     actionId: p.actionId,
     look: p.look ?? "",
     uid: p.uid ?? "",
+    crewId: p.crewId ?? "",
+    crewName: p.crewName ?? "",
     kos: p.kos ?? 0,
     downs: p.downs ?? 0,
     slot: p.slot ?? 0,
@@ -169,6 +182,7 @@ function toPlain(p: PlayerState, id: string): PlayerState {
     streak: p.streak ?? 0,
     matchXp: p.matchXp ?? 0,
     police: !!p.police,
+    policeTier: p.policeTier ?? 0,
     npc: !!p.npc,
     npcRole: p.npcRole ?? "",
     arrested: !!p.arrested,
@@ -211,6 +225,17 @@ const HIT_STRENGTH: Record<HitMessage["kind"], number> = {
   shot: 0.6,
 };
 const LEGEND_MS = 30_000;
+/** 1ª/2ª pessoa: rotação da câmara com as setas (rad/s), com o rato (rad por píxel) e com o dedo (rad por píxel) */
+const CAMERA_TURN_RATE = 2.6;
+const MOUSE_LOOK_RAD_PER_PX = 0.0032;
+const TOUCH_LOOK_RAD_PER_PX = 0.0065;
+/** quão depressa a câmara volta para trás do boneco quando se anda para a frente (1/s) */
+const CAMERA_FOLLOW_RATE = 1.8;
+function wrapAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
 
 interface MatchInfo {
   mode: GameMode;
@@ -218,6 +243,8 @@ interface MatchInfo {
   countdownS: number;
   teamSize: number;
   counts: Record<Team, number>;
+  /** grupo contra grupo, à espera: os grupos presentes e quantos estão de cada */
+  crews: CrewsLobbyEntry[];
 }
 interface ScoreInfo {
   mine: number;
@@ -236,24 +263,34 @@ interface PlayerMeta {
   team: Team;
   streak: number;
   police: boolean;
+  /** 1 polícia, 2 SIC, 3 militares */
+  policeTier: number;
   out: boolean;
   /** figurante e o papel dele na confusão */
   npc: boolean;
   npcRole: string;
+  /** grupo (id e nome; "" sozinho) */
+  crewId: string;
+  crewName: string;
 }
 
 /** Cor da roupa: a da equipa, ou a de cada lutador em todos contra todos. */
 /** Camisolas dos figurantes (cores de rua, sem as das equipas). */
 const CIVILIAN_COLORS = ["#7C8B6F", "#B08D57", "#6B7A99", "#A0616A", "#5F7F7A", "#C2A878", "#8A6F9E", "#4F6D7A"];
 
-function colorOf(mode: GameMode, p: { slot: number; team: Team; police?: boolean; npc?: boolean; id?: string }): string {
+function colorOf(
+  mode: GameMode,
+  p: { slot: number; team: Team; police?: boolean; npc?: boolean; id?: string; crewId?: string },
+): string {
   if (p.police) return POLICE_COLOR;
   if (p.npc) {
     let h = 0;
     for (const c of p.id ?? "") h = (h * 31 + c.charCodeAt(0)) >>> 0;
     return CIVILIAN_COLORS[h % CIVILIAN_COLORS.length]!;
   }
-  return mode === "ffa" ? FFA_COLORS[p.slot % FFA_COLORS.length]! : TEAM_META[p.team].primaryColor;
+  // todos contra todos: os do mesmo grupo vestem a cor do grupo; quem joga sozinho, a sua
+  if (isFreeForAll(mode)) return p.crewId ? crewColor(p.crewId) : FFA_COLORS[p.slot % FFA_COLORS.length]!;
+  return TEAM_META[p.team].primaryColor;
 }
 
 export default function GameClient() {
@@ -274,7 +311,8 @@ export default function GameClient() {
     const size = Number(searchParams.get("size"));
     const diff = searchParams.get("diff");
     return {
-      ...((GAME_MODES as readonly string[]).includes(mode ?? "") ? { mode: mode as GameMode } : {}),
+      // sem equipas azul/vermelha: links antigos com mode=team passam a todos contra todos (com grupos)
+      ...((GAME_MODES as readonly string[]).includes(mode ?? "") ? { mode: (mode === "team" ? "ffa" : mode) as GameMode } : {}),
       ...(mode === "team" && size >= TEAM_SIZE_MIN && size <= TEAM_SIZE_MAX ? { teamSize: size } : {}),
       ...(mode === "squads" && size >= SQUAD_SIZE_MIN && size <= SQUAD_SIZE_MAX ? { squadSize: size } : {}),
       ...((BOT_DIFFICULTIES as readonly string[]).includes(diff ?? "") ? { difficulty: diff as BotDifficulty } : {}),
@@ -282,9 +320,13 @@ export default function GameClient() {
       ...(IS_DEV && searchParams.get("armas") === "1" ? { firearms: true } : {}),
     };
   }, [searchParams]);
-  const mapParam = searchParams.get("map");
-  // mapa pedido no endereço; na entrada rápida sem mapa, o servidor sorteia um (e o estado diz qual)
-  const askedMap: MapId | undefined = isMapId(mapParam) ? mapParam : undefined;
+  // mapa pedido no endereço; na entrada rápida sem mapa, o servidor sorteia um (e o estado diz qual).
+  // Fixo durante a visita (como o roomCode): o endereço que o jogo escreve ao entrar tira o "map=bairro" (é o
+  // padrão), e isso mudava a ligação: saía da sala e voltava a entrar (sozinho, numa sala nova).
+  const [askedMap] = useState<MapId | undefined>(() => {
+    const mapParam = searchParams.get("map");
+    return isMapId(mapParam) ? mapParam : undefined;
+  });
   const wantedMap: MapId = askedMap ?? DEFAULT_MAP_ID;
 
   const [playerName, setPlayerName] = useState("Convidado");
@@ -294,7 +336,16 @@ export default function GameClient() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [mySessionId, setMySessionId] = useState("");
   /** modo, fase e contagem da sala (vêm do estado) */
-  const [match, setMatch] = useState<MatchInfo>({ mode: "team", phase: "playing", countdownS: 0, teamSize: 0, counts: { red: 0, blue: 0 } });
+  const [match, setMatch] = useState<MatchInfo>({
+    mode: "team",
+    phase: "playing",
+    countdownS: 0,
+    teamSize: 0,
+    counts: { red: 0, blue: 0 },
+    crews: [],
+  });
+  /** grupo contra grupo sem grupo activo: o servidor recusa a entrada */
+  const [needCrew, setNeedCrew] = useState(false);
   const matchModeRef = useRef<GameMode>("team");
   /** KOs: os meus, por equipa e os três melhores */
   const [score, setScore] = useState<ScoreInfo>({ mine: 0, streak: 0, level: 1, red: 0, blue: 0, top: [] });
@@ -304,7 +355,12 @@ export default function GameClient() {
   const aimTrackerRef = useRef(newAimTracker());
   const modeRef = useRef<GameMode>("team");
   /** polícia (do estado): na rua, procurado, agentes de pé, quem está a ser algemado, clarão de chegada */
-  const [police, setPolice] = useState<{ active: boolean; wantedId: string; count: number }>({ active: false, wantedId: "", count: 0 });
+  const [police, setPolice] = useState<{ active: boolean; wantedId: string; count: number; tier: number }>({
+    active: false,
+    wantedId: "",
+    count: 0,
+    tier: 0,
+  });
   const [heldIds, setHeldIds] = useState<string[]>([]);
   const [policeAlertAt, setPoliceAlertAt] = useState(0);
   /** fora (sem vidas ou preso): a câmara segue outro lutador */
@@ -312,7 +368,13 @@ export default function GameClient() {
   const cameraTargetRef = useRef<{ x: number; z: number; dir?: number }>({ x: 0, z: 0, dir: 0 });
   const [cameraMode, setCameraMode] = useState<CameraViewMode>("iso");
   const cameraModeRef = useRef<CameraViewMode>("iso");
+  /** última sequência de KOs vista (para avisar quando a aura acende) */
+  const auraStreakRef = useRef(0);
+  /** avaliação do jogo (depois de 2 partidas) */
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const cameraYawRef = useRef(0);
+  /** última vez que o jogador rodou a câmara à mão (rato, setas, dedo): a câmara não se realinha logo a seguir */
+  const lastLookAt = useRef(0);
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [watching, setWatching] = useState("");
   const [arrested, setArrested] = useState(false);
@@ -517,7 +579,11 @@ export default function GameClient() {
       const m = metaRef.current[id];
       // figurantes só quando estão a lutar (como no servidor)
       if (!s || !m || m.out || (m.npc && m.npcRole !== "brawler" && m.npcRole !== "thrower")) continue;
-      const ally = me && !m.police && !me.police && modeRef.current !== "ffa" && m.team === me.team;
+      const ally =
+        me &&
+        !m.police &&
+        !me.police &&
+        (isFreeForAll(modeRef.current) ? !!me.crewId && m.crewId === me.crewId : m.team === me.team);
       if (!ally) out.push({ id, x: s.x, z: s.z });
     }
     return out;
@@ -539,6 +605,25 @@ export default function GameClient() {
     setCameraMode(next);
     showToast(`Visão: ${CAMERA_VIEW_LABEL[next]}`);
   }, [showToast]);
+
+  // música de suspense: liga/desliga (fica guardado) e acompanha o jogo
+  const [musicOn, setMusicOn] = useState(musicEnabled);
+  const toggleMusic = useCallback(() => {
+    setMusicOn((on) => {
+      setMusicEnabled(!on);
+      return !on;
+    });
+  }, []);
+  useEffect(() => {
+    setMusicMood({
+      phase: match.phase,
+      heat,
+      policeActive: police.active,
+      policeTier: police.tier,
+      timeLeftMs,
+      spectating: isOut,
+    });
+  }, [match.phase, heat, police.active, police.tier, timeLeftMs, isOut]);
 
   const toggleQuality = useCallback(() => {
     const q = quality === "high" ? "low" : "high";
@@ -683,6 +768,64 @@ export default function GameClient() {
     };
   }, [triggerPunch, triggerGrab, triggerUse, triggerSwap, setBlock, setThrow, sendOrder, cycleCameraMode]);
 
+  // Rato: botão esquerdo = soco (e dispara; a AK enquanto estiver premido), botão direito = guarda.
+  // Em 1ª/2ª pessoa, o primeiro clique prende o cursor (Esc solta) e mexer o rato roda a câmara.
+  // Só conta o rato (pointerType "mouse") e só em cima do jogo (o canvas), não nos botões do ecrã.
+  useEffect(() => {
+    const onCanvas = (e: Event) => e.target instanceof HTMLCanvasElement;
+    function onPointerDown(e: PointerEvent) {
+      if (e.pointerType !== "mouse" || !onCanvas(e)) return;
+      if (e.button === 0) {
+        const canvas = e.target as HTMLCanvasElement;
+        if (cameraModeRef.current !== "iso" && document.pointerLockElement !== canvas) {
+          // o clique que prende o cursor não dá soco
+          void canvas.requestPointerLock?.()?.catch?.(() => {});
+          return;
+        }
+        triggerPunch();
+        fireHeld.current = true;
+      } else if (e.button === 2) {
+        setBlock(true);
+      }
+    }
+    function onPointerUp(e: PointerEvent) {
+      if (e.pointerType !== "mouse") return;
+      if (e.button === 0) fireHeld.current = false;
+      else if (e.button === 2) setBlock(false);
+    }
+    function onMouseMove(e: MouseEvent) {
+      if (cameraModeRef.current === "iso" || !(document.pointerLockElement instanceof HTMLCanvasElement)) return;
+      cameraYawRef.current = wrapAngle(cameraYawRef.current - e.movementX * MOUSE_LOOK_RAD_PER_PX);
+      lastLookAt.current = performance.now();
+    }
+    function onContextMenu(e: MouseEvent) {
+      if (onCanvas(e)) e.preventDefault();
+    }
+    // com o cursor preso, o botão esquerdo chega ao documento (o alvo continua a ser o canvas)
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("contextmenu", onContextMenu);
+    };
+  }, [triggerPunch, setBlock]);
+
+  // ao voltar à vista de cima, o cursor solta-se
+  useEffect(() => {
+    if (cameraMode === "iso" && document.pointerLockElement) document.exitPointerLock?.();
+  }, [cameraMode]);
+
+  /** telemóvel: arrastar o dedo do lado direito roda a câmara (1ª/2ª pessoa) */
+  const handleLook = useCallback((dxPx: number) => {
+    if (cameraModeRef.current === "iso") return;
+    cameraYawRef.current = wrapAngle(cameraYawRef.current - dxPx * TOUCH_LOOK_RAD_PER_PX);
+    lastLookAt.current = performance.now();
+  }, []);
+
   // Ligação Colyseus + fallback Demo Local
   useEffect(() => {
     let active = true;
@@ -703,9 +846,7 @@ export default function GameClient() {
       if (modeVal) params.set("mode", modeVal);
       if (map !== "bairro") params.set("map", map);
       const next = `/jogo?${params.toString()}`;
-      if (`${window.location.pathname}${window.location.search}` !== next) {
-        window.history.replaceState(null, "", next);
-      }
+      if (`${window.location.pathname}${window.location.search}` !== next) replaceGameUrl(next);
     }
 
     async function connect() {
@@ -742,6 +883,8 @@ export default function GameClient() {
         }
 
         roomRef.current = joinedRoom;
+        preloadVoices();
+        startMusic(audio());
         setJoinedRoomId(joinedRoom.roomId);
         if (roomCode) syncBrowserRoomUrl(roomCode, joinedRoom.roomId, wantedMap);
         setMySessionId(joinedRoom.sessionId);
@@ -784,6 +927,13 @@ export default function GameClient() {
           } else if (hit.eliminated && hit.targetId) {
             const targetName = metaRef.current[hit.targetId]?.name;
             if (targetName) pushFeed({ kind: "system", text: `${targetName} foi eliminado!` });
+          }
+          // o povo reage: "WOOOO" num KO (e a frase gravada), "OOOH" numa pancada grande
+          if (hit.lifeLost && hit.kind !== "car") {
+            playCrowd("wooo", hit.attackerId === me || hit.targetId === me ? 1 : 0.6);
+            void playVoice(hit.eliminated ? "eliminado" : "ko");
+          } else if (!hit.blocked && (hit.kind === "throw" || hit.damage >= 25)) {
+            playCrowd("ooh", 0.6);
           }
           if (hit.attackerId === me && hit.weaponBroke && hit.weapon) showToast(`A tua ${ITEMS[hit.weapon].label.toLowerCase()} partiu-se!`);
           if (hit.targetId === me && hit.shieldBroke) showToast("O teu escudo partiu-se!");
@@ -865,6 +1015,22 @@ export default function GameClient() {
         joinedRoom.onMessage(MSG.matchEnded, (m: MatchEndedMessage) => {
           if (!active) return;
           setOverlay({ kind: "ended", msg: m, myTeam: localStateRef.current.team, myId: joinedRoom!.sessionId, myUid });
+          // a música sai para se ouvir a vitória/derrota
+          stopMusic();
+          {
+            const line = m.scores?.find((l) => l.id === joinedRoom!.sessionId);
+            if (line && m.winner !== "draw") {
+              const won =
+                m.winner === "player"
+                  ? m.winnerId === line.id
+                  : m.winner === "crew"
+                    ? !!line.crewId && m.winnerCrewId === line.crewId
+                    : m.winner === line.team;
+              void playVoice(won ? "vitoria" : "derrota", 1, true);
+            }
+          }
+          // depois da 2.ª partida, pede a avaliação (por cima do ecrã de fim, um pouco depois)
+          if (countMatchAndShouldAsk()) setTimeout(() => active && setFeedbackOpen(true), 2500);
         });
         joinedRoom.onLeave((code: number) => {
           if (!active) return;
@@ -888,6 +1054,11 @@ export default function GameClient() {
           const me = localStateRef.current;
           const dist = Math.hypot(s.x0 - me.x, s.z0 - me.z);
           playGunshot(s.weapon, Math.max(0.15, 1 - dist / 40));
+          // tiros por perto: o povo grita (e às vezes alguém comenta)
+          if (dist < 25) {
+            playCrowd("panic", 0.5);
+            if (Math.random() < 0.12) void playVoice("tiro", 0.8);
+          }
           if (s.targetId && !s.blocked) {
             addPow(s.x1, s.z1, "POW!");
             const slen = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
@@ -930,6 +1101,7 @@ export default function GameClient() {
             playSiren(3.5);
             registerPoliceArrival({ x: msg.x ?? 0, z: msg.z ?? 0, count: msg.count ?? 2 });
             const txt = msg.wantedId === myId ? "MAKA A 100%! A POLÍCIA CHEGOU e ÉS O PROCURADO!" : "MAKA A 100%! A polícia chegou!";
+            void playVoice("policia", 1, true);
             showToast(txt);
             pushFeed({ kind: "system", text: txt });
           } else if (msg.type === "hold" && msg.targetId) {
@@ -939,6 +1111,7 @@ export default function GameClient() {
             if (id === myId) showToast("A polícia está a algemar-te! Os colegas podem soltar-te.");
           } else if (msg.type === "arrest") {
             const txt = msg.targetId === myId ? "Foste preso!" : `${nameOf(msg.targetId)} foi preso`;
+            void playVoice("preso");
             showToast(txt);
             pushFeed({ kind: "system", text: txt });
           } else if (msg.type === "ko") {
@@ -949,6 +1122,28 @@ export default function GameClient() {
             playSiren(1.5, 0.6);
             showToast("Chegou reforço da polícia");
             pushFeed({ kind: "system", text: "Chegou reforço da polícia" });
+          } else if (msg.type === "escalate") {
+            // o alvoroço subiu: SIC (alguns armados) e depois militares (todos armados)
+            playSiren(msg.tier === 3 ? 4 : 2.5);
+            void playVoice(msg.tier === 3 ? "militares" : "sic", 1, true);
+            setPoliceAlertAt(Date.now());
+            const txt =
+              msg.tier === 3
+                ? "MILITARES NA RUA! Vêm todos armados. Esconde-te!"
+                : "Chegou a SIC! Alguns vêm armados com a 38.";
+            showToast(txt);
+            pushFeed({ kind: "system", text: txt });
+          } else if (msg.type === "rescue" && msg.freed?.length) {
+            const me = msg.freed.includes(myId);
+            playCrowd("wooo", 0.8);
+            void playVoice("resgate", 1, true);
+            const txt = me
+              ? `${nameOf(msg.attackerId)} derrubou o polícia e soltou-te! Voltaste ao jogo`
+              : msg.attackerId === myId
+                ? `Soltaste ${msg.freed.map(nameOf).join(", ")}!`
+                : `${nameOf(msg.attackerId)} soltou ${msg.freed.map(nameOf).join(", ")}`;
+            showToast(txt);
+            pushFeed({ kind: "system", text: txt });
           } else if (msg.type === "leave") {
             clearPoliceArrival();
             showToast("A polícia foi-se embora");
@@ -1048,12 +1243,21 @@ export default function GameClient() {
             const plain = entries.map(([id, sp]) => toPlain(sp, id));
             const counts = { red: 0, blue: 0 };
             for (const p of plain) if (!p.bot) counts[p.team]++;
+            const mode = (state.mode as GameMode) ?? "team";
+            const phase = (state.phase as MatchInfo["phase"]) ?? "playing";
             const info: MatchInfo = {
-              mode: (state.mode as GameMode) ?? "team",
-              phase: (state.phase as MatchInfo["phase"]) ?? "playing",
+              mode,
+              phase,
               countdownS: Math.ceil(((state.countdownMs as number) ?? 0) / 1000),
               teamSize: (state.teamSize as number) ?? 0,
               counts,
+              crews:
+                mode === "crews" && phase === "waiting"
+                  ? crewsLobbyStatus(plain.filter((p) => !p.bot && !p.npc && !p.police)).crews.map((c) => ({
+                      ...c,
+                      color: crewColor(c.crewId),
+                    }))
+                  : [],
             };
             modeRef.current = info.mode;
             matchPhaseRef.current = info.phase;
@@ -1071,6 +1275,12 @@ export default function GameClient() {
                 .slice(0, 3)
                 .map((p) => ({ name: p.name, kos: p.kos, color: colorOf(info.mode, p) })),
             };
+            // a aura acende-se aos 3 KOs seguidos (e fica mais forte aos 5)
+            if (sc.streak > auraStreakRef.current && (sc.streak === 3 || sc.streak === 5)) {
+              showToast(sc.streak >= 5 ? "AURA MÁXIMA! 5 KOs seguidos · +20% de dano" : "AURA! 3 KOs seguidos · +10% de dano");
+              void playVoice("aura", 1, true);
+            }
+            auraStreakRef.current = sc.streak;
             setScore((prev) => (JSON.stringify(prev) === JSON.stringify(sc) ? prev : sc));
             const meta: Record<string, PlayerMeta> = {};
             for (const p of plain)
@@ -1082,9 +1292,12 @@ export default function GameClient() {
                 team: p.team,
                 streak: p.streak,
                 police: p.police,
+                policeTier: p.policeTier,
                 out: p.out,
                 npc: p.npc,
                 npcRole: p.npcRole,
+                crewId: p.crewId,
+                crewName: p.crewName,
               };
             metaRef.current = meta;
             setPlayerMeta((prev) => (JSON.stringify(prev) === JSON.stringify(meta) ? prev : meta));
@@ -1092,6 +1305,7 @@ export default function GameClient() {
               active: !!state.policeActive,
               wantedId: (state.wantedId as string) ?? "",
               count: plain.filter((p) => p.police && !p.out).length,
+              tier: typeof state.policeTier === "number" ? state.policeTier : 0,
             };
             setPolice((prev) => (JSON.stringify(prev) === JSON.stringify(pol) ? prev : pol));
             const nextRoster: HudRosterEntry[] = plain
@@ -1200,6 +1414,11 @@ export default function GameClient() {
         });
       } catch (err) {
         if (!active) return;
+        // grupo contra grupo sem grupo activo: não é falta de servidor, é preciso escolher um grupo
+        if (String((err as { message?: unknown })?.message ?? err).includes(CREW_REQUIRED_ERROR)) {
+          setNeedCrew(true);
+          return;
+        }
         console.warn("[maka] sem ligação ao servidor, a entrar em modo demo:", err);
         statusRef.current = "demo";
         setStatus("demo");
@@ -1216,6 +1435,7 @@ export default function GameClient() {
 
     return () => {
       active = false;
+      stopMusic();
       if (pingInterval) clearInterval(pingInterval);
       if (demoTimerInterval) clearInterval(demoTimerInterval);
       joinedRoom?.leave();
@@ -1228,6 +1448,8 @@ export default function GameClient() {
 
   // Loop fixo de inputs a 20 Hz (50 ms) + interpolação de jogadores remotos
   useEffect(() => {
+    /** para onde vão os socos, os tiros e os arremessos: em 1ª/2ª pessoa, para onde a câmara olha */
+    const aimHeading = () => (cameraModeRef.current !== "iso" ? cameraYawRef.current : localStateRef.current.dir);
     const interval = setInterval(() => {
       let dx = joystickVec.current.x;
       let dz = joystickVec.current.z;
@@ -1235,20 +1457,37 @@ export default function GameClient() {
       // carregadas agora ou tocadas desde o último tick
       const keys = new Set([...keysPressed.current, ...keysTapped.current]);
       keysTapped.current.clear();
+      const behind = cameraModeRef.current !== "iso";
       if (keys.has("w") || keys.has("arrowup")) dz -= 1;
       if (keys.has("s") || keys.has("arrowdown")) dz += 1;
-      if (keys.has("a") || keys.has("arrowleft")) dx -= 1;
-      if (keys.has("d") || keys.has("arrowright")) dx += 1;
+      if (keys.has("a")) dx -= 1;
+      if (keys.has("d")) dx += 1;
+      // setas ←/→: em 1ª/2ª pessoa rodam a câmara; na vista de cima andam
+      const turn = (keys.has("arrowleft") ? 1 : 0) - (keys.has("arrowright") ? 1 : 0);
+      if (behind && turn !== 0) {
+        cameraYawRef.current = wrapAngle(cameraYawRef.current + turn * CAMERA_TURN_RATE * TICK_DT);
+        lastLookAt.current = performance.now();
+      } else {
+        dx -= keys.has("arrowleft") ? 1 : 0;
+        dx += keys.has("arrowright") ? 1 : 0;
+      }
 
-      // Em 1ª e 2ª pessoa, o movimento roda relativamente à orientação da câmara
+      // Em 1ª e 2ª pessoa, o movimento é relativo à câmara (W = para onde a câmara olha, A/D = de lado).
+      // A câmara já não segue a direcção do boneco (isso fazia andar à roda): roda-se com o rato, as setas ou
+      // arrastando o dedo; só se alinha devagar atrás do boneco quando se anda para a frente.
       let moveDx = dx;
       let moveDz = dz;
-      if (cameraModeRef.current !== "iso" && (dx !== 0 || dz !== 0)) {
+      if (behind && (dx !== 0 || dz !== 0)) {
         const yaw = cameraYawRef.current;
         const sin = Math.sin(yaw);
         const cos = Math.cos(yaw);
         moveDx = -dz * sin - dx * cos;
         moveDz = -dz * cos + dx * sin;
+        // a andar para a frente (até 70° de lado) e sem mexer na câmara há 1 s: a câmara vem devagar para trás
+        if (dz < 0 && performance.now() - lastLookAt.current > 1000) {
+          const diff = wrapAngle(Math.atan2(moveDx, moveDz) - yaw);
+          if (Math.abs(diff) < 1.22) cameraYawRef.current = wrapAngle(yaw + diff * Math.min(1, CAMERA_FOLLOW_RATE * TICK_DT));
+        }
       }
 
       const move = normalizeMove(moveDx, moveDz);
@@ -1301,12 +1540,12 @@ export default function GameClient() {
         drop: dropQueued.current,
         fire: fireHeld.current,
         // a disparar: a direcção em que o jogador olha (guarda a diagonal)
-        ...((punchQueued.current || fireHeld.current) && throwQueued.current === null ? { aimDir: localStateRef.current.dir } : {}),
+        ...((punchQueued.current || fireHeld.current) && throwQueued.current === null ? { aimDir: aimHeading() } : {}),
         // atirar: só no tick em que o Q foi largado, com a carga e o atraso do que vemos dos outros
         ...(throwQueued.current !== null
           ? {
               throw: throwQueued.current,
-              aimDir: localStateRef.current.dir,
+              aimDir: aimHeading(),
               viewLagMs: Math.min(1000, INTERPOLATION_BUFFER_MS + pingRef.current / 2),
             }
           : {}),
@@ -1344,6 +1583,8 @@ export default function GameClient() {
       if (factor > 0) {
         if (sAnim === "idle" || sAnim === "walk" || sAnim === "block") {
           localStateRef.current.dir = facing(move.x, move.z, localStateRef.current.dir);
+          // parado em 1ª/2ª pessoa: o boneco vira-se para onde a câmara olha
+          if (behind && !isMoving(move.x, move.z)) localStateRef.current.dir = cameraYawRef.current;
         }
       }
       localStateRef.current.anim =
@@ -1707,6 +1948,8 @@ export default function GameClient() {
         roster={roster}
         quality={quality}
         onToggleQuality={toggleQuality}
+        musicOn={musicOn}
+        onToggleMusic={toggleMusic}
         onToggleLegend={() => setShowLegend((v) => !v)}
         cameraMode={cameraMode}
         onCycleCamera={cycleCameraMode}
@@ -1771,7 +2014,8 @@ export default function GameClient() {
           </>
         )}
 
-        {IS_DEV && <DevPerfCollector onUpdate={setPerfStats} />}
+        {/* os números só vão para o estado com o painel aberto (F2): senão eram 2 renders por segundo do jogo todo */}
+        {IS_DEV && <DevPerfCollector onUpdate={showPerf ? setPerfStats : undefined} />}
         <QualityMonitor
           quality={quality}
           onDpr={setDpr}
@@ -1837,6 +2081,11 @@ export default function GameClient() {
           initialState={localStateRef.current}
           color={playerMeta[mySessionId] ? colorOf(match.mode, playerMeta[mySessionId]!) : undefined}
           streak={playerMeta[mySessionId]?.streak ?? 0}
+          crew={
+            playerMeta[mySessionId]?.crewName
+              ? { name: playerMeta[mySessionId]!.crewName, color: crewColor(playerMeta[mySessionId]!.crewId) }
+              : null
+          }
           wanted={!!mySessionId && police.wantedId === mySessionId}
           held={heldIds.includes(mySessionId)}
           weapon={equippedWeapon || null}
@@ -1862,7 +2111,9 @@ export default function GameClient() {
               color={meta ? colorOf(match.mode, { ...meta, id }) : undefined}
               leader={leaderMeta ? { name: leaderMeta.name, color: colorOf(match.mode, leaderMeta) } : null}
               streak={meta?.streak ?? 0}
+              crew={meta?.crewName ? { name: meta.crewName, color: crewColor(meta.crewId) } : null}
               police={!!meta?.police}
+              policeTier={meta?.policeTier ?? 0}
               civilian={meta?.npc ? { role: meta.npcRole } : null}
               wanted={police.wantedId === id}
               held={heldIds.includes(id)}
@@ -1900,6 +2151,11 @@ export default function GameClient() {
       {policeAlertAt > 0 && <PoliceAlert key={policeAlertAt} startedAt={policeAlertAt} />}
       {status === "demo" && <DemoBanner />}
       <MatchOverlay overlay={overlay} />
+      {status === "online" && match.mode === "crews" && match.phase === "waiting" && (
+        <CrewsLobbyBanner crews={match.crews} countdownS={match.countdownS} />
+      )}
+      {needCrew && <CrewRequired />}
+      <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
 
       <MobileControls
         onMoveVector={handleJoystickMove}
@@ -1917,6 +2173,7 @@ export default function GameClient() {
         onSwap={triggerSwap}
         nearWeaponLabel={nearWeaponLabel}
         useHighlighted={nearZungId !== null || nearWeaponId !== null || hasWater}
+        onLook={cameraMode !== "iso" ? handleLook : undefined}
       />
     </div>
   );

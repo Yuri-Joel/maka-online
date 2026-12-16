@@ -3,6 +3,7 @@
  * no useFrame): clarão branco no alvo, hit-stop, tremor da câmara, números de dano e sons sintetizados
  * (WebAudio, sem ficheiros para descarregar).
  */
+import { duckMusic } from "./music";
 
 export interface DamageNumber {
   id: number;
@@ -331,7 +332,8 @@ export const DAMAGE_NUMBER_LIFE_MS = DAMAGE_NUMBER_MS;
 // ── Sons ──────────────────────────────────────────────────────────────────
 
 let ctx: AudioContext | null = null;
-function audio(): AudioContext | null {
+/** O AudioContext partilhado (também o usa o lib/voice.ts para as frases gravadas). */
+export function audio(): AudioContext | null {
   if (typeof window === "undefined") return null;
   if (!ctx) {
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -403,6 +405,7 @@ export function playHorn(volume = 1) {
 export function playSiren(seconds = 3, volume = 1) {
   const a = audio();
   if (!a) return;
+  duckMusic(seconds + 0.3, 0.35);
   const t = a.currentTime;
   const g = a.createGain();
   g.gain.setValueAtTime(0, t);
@@ -617,4 +620,93 @@ export function samplePoliceDisembark(officerId: string, now = performance.now()
     hopY: Math.sin(p * Math.PI) * 0.25,
     blend,
   };
+}
+
+
+// ── Multidão ──────────────────────────────────────────────────────────────
+// O povo à volta reage à porrada: "WOOOO" num KO, "OOOH" numa pancada grande, gritos quando há tiros.
+// Sintetizado (sem ficheiros): várias vozes desafinadas com filtros nas formantes do "u"/"o", mais ruído de fundo.
+
+let lastCrowdAt = 0;
+
+export type CrowdReaction = "wooo" | "ooh" | "panic";
+
+export function playCrowd(kind: CrowdReaction, volume = 1) {
+  const a = audio();
+  if (!a) return;
+  // não empilhar reacções (num KO chegam vários eventos de seguida)
+  const nowMs = performance.now();
+  if (nowMs - lastCrowdAt < (kind === "wooo" ? 900 : 600)) return;
+  lastCrowdAt = nowMs;
+  duckMusic(1.4, 0.55);
+  const t = a.currentTime;
+  const dur = kind === "wooo" ? 1.6 : kind === "ooh" ? 0.9 : 1.2;
+  const master = a.createGain();
+  master.gain.setValueAtTime(0.0001, t);
+  master.gain.exponentialRampToValueAtTime(0.09 * volume, t + (kind === "panic" ? 0.05 : 0.18));
+  master.gain.setValueAtTime(0.09 * volume, t + dur * 0.55);
+  master.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  master.connect(a.destination);
+
+  // formantes: "u" (wooo), "o" (ooh), "a/é" (gritos de pânico)
+  const formants = kind === "wooo" ? [320, 800] : kind === "ooh" ? [450, 900] : [750, 1300];
+  const bus = a.createGain();
+  for (const f of formants) {
+    const bp = a.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = f;
+    bp.Q.value = 3.5;
+    bus.connect(bp).connect(master);
+  }
+
+  const voices = kind === "panic" ? 7 : 10;
+  for (let i = 0; i < voices; i++) {
+    const osc = a.createOscillator();
+    osc.type = "sawtooth";
+    // vozes graves e agudas misturadas, cada uma a começar num instante ligeiramente diferente
+    const base = (i % 3 === 0 ? 220 : 140) * (0.85 + Math.random() * 0.35);
+    const start = t + Math.random() * 0.12;
+    osc.frequency.setValueAtTime(base, start);
+    if (kind === "wooo") {
+      // o "wooo" sobe e depois cai
+      osc.frequency.exponentialRampToValueAtTime(base * 1.45, start + dur * 0.45);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.1, t + dur);
+    } else if (kind === "ooh") {
+      osc.frequency.exponentialRampToValueAtTime(base * 0.8, t + dur);
+    } else {
+      // pânico: gritos agudos e trémulos
+      osc.frequency.setValueAtTime(base * 2.2, start);
+      osc.frequency.linearRampToValueAtTime(base * 2.6, start + 0.3);
+      osc.frequency.linearRampToValueAtTime(base * 1.9, t + dur);
+    }
+    // vibrato leve (gente a gritar não é afinada)
+    const lfo = a.createOscillator();
+    lfo.frequency.value = 4 + Math.random() * 3;
+    const lfoGain = a.createGain();
+    lfoGain.gain.value = base * 0.03;
+    lfo.connect(lfoGain).connect(osc.frequency);
+    const vg = a.createGain();
+    vg.gain.value = 0.5 / voices;
+    osc.connect(vg).connect(bus);
+    osc.start(start);
+    lfo.start(start);
+    osc.stop(t + dur + 0.05);
+    lfo.stop(t + dur + 0.05);
+  }
+
+  // ruído de fundo (palmas e barulho de rua)
+  const len = Math.floor(a.sampleRate * dur);
+  const buf = a.createBuffer(1, len, a.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (Math.random() < 0.02 ? 1 : 0.25);
+  const noise = a.createBufferSource();
+  noise.buffer = buf;
+  const hp = a.createBiquadFilter();
+  hp.type = "bandpass";
+  hp.frequency.value = 1800;
+  hp.Q.value = 0.7;
+  const ng = a.createGain();
+  ng.gain.value = 0.35;
+  noise.connect(hp).connect(ng).connect(master);
+  noise.start(t);
 }

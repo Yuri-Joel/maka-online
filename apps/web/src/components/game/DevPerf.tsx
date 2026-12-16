@@ -18,7 +18,7 @@ export interface PerfStats {
 export function DevPerfCollector({
   onUpdate,
 }: {
-  onUpdate: (stats: PerfStats) => void;
+  onUpdate?: (stats: PerfStats) => void;
 }) {
   const { gl, scene } = useThree();
   const get = useThree((st) => st.get);
@@ -68,7 +68,7 @@ export function DevPerfCollector({
         otherMs: Math.round(Math.max(0, elapsed / n - logicMs - renderMs) * 10) / 10,
       };
       (window as unknown as { __makaPerf?: PerfStats }).__makaPerf = stats;
-      onUpdate(stats);
+      onUpdate?.(stats);
       frames.current = 0;
       lastTime.current = now;
       acc.current.logic = 0;

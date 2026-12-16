@@ -235,6 +235,32 @@ export const AVATAR_PRESETS: readonly AvatarPreset[] = [
       accent: "chapeu",
     },
   },
+  {
+    id: "dario",
+    name: "Dario",
+    title: "Chifrudo do Rangel",
+    bairro: "Rangel",
+    gender: "male",
+    ageGroup: "adulto",
+    modelVariant: "large",
+    shirtStyle: "street",
+    hairStyle: "fade",
+    shorts: false,
+    bio: "Diz que os chifres são de nascença. Ninguém acredita, mas também ninguém tem coragem de perguntar. Baixa a cabeça e só pára na parede.",
+    portrait: "/avatars/dario.jpg",
+    unlockLevel: 6,
+    rarity: "epico",
+    signatureWeapon: "tabua",
+    config: {
+      body: "homem_forte",
+      skin: "pele3",
+      shirt: "preta",
+      pants: "castanha",
+      hat: "chifres",
+      footwear: "tenis_vermelhos",
+      accent: "calcado",
+    },
+  },
 ];
 
 export function getStoredAvatarPresetId(): string | null {

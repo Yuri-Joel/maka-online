@@ -577,8 +577,11 @@ export function Avatar({
     }
   });
 
-  const showPoliceCap = riot || shirtStyle === "police";
-  const showHairVolume = !showPoliceCap && !look.hat && hairStyle !== "headwrap";
+  // só a farda da polícia leva o boné (a SIC anda à paisana, os militares de gorro)
+  const showPoliceCap = shirtStyle === "police";
+  // os chifres não tapam o cabelo: desenha-se o cabelo e os chifres por cima
+  const horns = look.hat?.kind === "chifres";
+  const showHairVolume = !showPoliceCap && (!look.hat || horns) && hairStyle !== "headwrap";
 
   return (
     <group ref={rootRef} scale={look.build ? [look.build.w, look.build.h, look.build.w] : 1}>
@@ -594,6 +597,11 @@ export function Avatar({
           <group position={[0, meta.hatLift, 0]} scale={[meta.hatScale, meta.hatScale, meta.hatScale * 1.12]}>
             {showPoliceCap ? (
               <PoliceCapMesh />
+            ) : look.hat && horns ? (
+              <>
+                {showHairVolume && <HairCrownMesh style={hairStyle} color={look.hair} />}
+                <HatMesh kind={look.hat.kind} color={look.hat.color} />
+              </>
             ) : look.hat ? (
               <HatMesh kind={look.hat.kind} color={look.hat.color} />
             ) : (
@@ -755,6 +763,24 @@ function HatMesh({ kind, color }: { kind: HatKind; color: string }) {
             <boxGeometry args={[0.06, 0.02, 0.08]} />
             <meshStandardMaterial color={color} roughness={0.9} />
           </mesh>
+        </group>
+      );
+    case "chifres":
+      // dois chifres curvos (cada um em dois troços: a base inclinada para fora, a ponta a voltar para cima)
+      return (
+        <group position={[0, 0.0, 0.02]}>
+          {[-1, 1].map((side) => (
+            <group key={side} position={[side * 0.075, 0.01, 0]} rotation={[0.15, 0, -side * 0.75]}>
+              <mesh position={[0, 0.045, 0]}>
+                <coneGeometry args={[0.032, 0.1, 8]} />
+                <meshStandardMaterial color={color} roughness={0.6} />
+              </mesh>
+              <mesh position={[side * 0.025, 0.115, 0]} rotation={[0, 0, side * 0.7]}>
+                <coneGeometry args={[0.02, 0.075, 8]} />
+                <meshStandardMaterial color={color} roughness={0.6} />
+              </mesh>
+            </group>
+          ))}
         </group>
       );
   }

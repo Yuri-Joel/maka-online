@@ -15,6 +15,7 @@ import {
   TICK_MS,
   aimAssist,
   damageMultiplier,
+  POLICE_GUN_DAMAGE_FACTOR,
   segmentCircleT,
   segmentRectHit,
   shieldCovers,
@@ -107,7 +108,9 @@ export function tickGuns(world: World, pj: Projectiles, rand: () => number = Mat
         });
         world.log?.(`[tiro] ${req.kind} de ${owner.name} parado pelo escudo de ${t.name}${shieldBroke ? " (partiu-se)" : ""}`);
       } else {
-        const damage = Math.round(gun.damage * damageMultiplier(owner.level, owner.streak));
+        const damage = Math.round(
+          gun.damage * damageMultiplier(owner.level, owner.streak) * (owner.police ? POLICE_GUN_DAMAGE_FACTOR : 1),
+        );
         rt.stunnedUntil = Math.max(rt.stunnedUntil, now + SHOT_HITSTUN_MS);
         cancelAction(rt);
         bumpAction(t);

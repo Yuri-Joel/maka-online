@@ -19,6 +19,7 @@ interface CameraRigProps {
   /** limites do mapa actual (por omissão, a fila da água) */
   bounds?: Bounds;
   mode?: CameraViewMode;
+  /** ângulo pedido para a câmara em 1ª/2ª pessoa (quem o muda é o GameClient) */
   cameraYawRef?: React.MutableRefObject<number>;
 }
 
@@ -65,16 +66,10 @@ export function CameraRig({
       camera.position.lerp(desiredPos.current, 1 - Math.exp(-10 * delta));
       camera.lookAt(currentLookAt.current);
     } else {
-      const targetDir = target.dir ?? yawRef.current;
-      let diff = targetDir - yawRef.current;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      // Em 1ª/2ª pessoa, andar para trás (S) não vira a câmara 180° de golpe
-      if (Math.abs(diff) < 2.2) {
-        const yawSmooth = 1 - Math.exp(-(mode === "first" ? 5.5 : 4.2) * delta);
-        yawRef.current = lerpAngle(yawRef.current, targetDir, yawSmooth);
-      }
-      if (cameraYawRef) cameraYawRef.current = yawRef.current;
+      // o ângulo é do jogador (rato, setas, dedo; GameClient); aqui só se suaviza o que se vê
+      const targetDir = cameraYawRef ? cameraYawRef.current : (target.dir ?? yawRef.current);
+      const yawSmooth = 1 - Math.exp(-(mode === "first" ? 22 : 14) * delta);
+      yawRef.current = lerpAngle(yawRef.current, targetDir, yawSmooth);
 
       const sin = Math.sin(yawRef.current);
       const cos = Math.cos(yawRef.current);
@@ -82,21 +77,25 @@ export function CameraRig({
       if (mode === "first") {
         desiredPos.current.set(target.x + sin * 0.28, 1.48, target.z + cos * 0.28);
         desiredLook.current.set(target.x + sin * 8, 1.28, target.z + cos * 8);
-        camera.position.lerp(desiredPos.current, 1 - Math.exp(-18 * delta));
-        currentLookAt.current.lerp(desiredLook.current, 1 - Math.exp(-18 * delta));
+        // 1ª pessoa: colada à cabeça (sem arrasto, que enjoa)
+        camera.position.lerp(desiredPos.current, 1 - Math.exp(-30 * delta));
+        currentLookAt.current.lerp(desiredLook.current, 1 - Math.exp(-30 * delta));
         camera.lookAt(currentLookAt.current);
       } else {
         // 2ª Pessoa: câmara próxima atrás do personagem (visão de acção)
-        const rawX = target.x - sin * 4.2;
-        const rawZ = target.z - cos * 4.2;
+        // um pouco ao lado (por cima do ombro direito) para o boneco não tapar o que está à frente
+        const side = 0.55;
+        const rawX = target.x - sin * 4.4 - cos * side;
+        const rawZ = target.z - cos * 4.4 + sin * side;
         desiredPos.current.set(
           Math.max(bounds.minX + 0.8, Math.min(bounds.maxX - 0.8, rawX)),
-          2.55,
+          2.7,
           Math.max(bounds.minZ + 0.8, Math.min(bounds.maxZ - 0.8, rawZ)),
         );
-        desiredLook.current.set(target.x + sin * 2.2, 1.35, target.z + cos * 2.2);
-        camera.position.lerp(desiredPos.current, 1 - Math.exp(-9 * delta));
-        currentLookAt.current.lerp(desiredLook.current, 1 - Math.exp(-11 * delta));
+        desiredLook.current.set(target.x + sin * 3 - cos * side * 0.5, 1.3, target.z + cos * 3 + sin * side * 0.5);
+        // a posição segue o boneco depressa (sem arrasto a andar); a rotação já vem suavizada
+        camera.position.lerp(desiredPos.current, 1 - Math.exp(-16 * delta));
+        currentLookAt.current.lerp(desiredLook.current, 1 - Math.exp(-18 * delta));
         camera.lookAt(currentLookAt.current);
       }
     }

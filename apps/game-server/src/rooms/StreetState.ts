@@ -46,6 +46,9 @@ export class Player extends Schema {
   @type("string") look = "";
   /** id da conta (Player.id da api), para "Adicionar amigo" no fim da partida */
   @type("string") uid = "";
+  /** grupo por que joga (do bilhete; "" sozinho): do mesmo grupo = do mesmo lado */
+  @type("string") crewId = "";
+  @type("string") crewName = "";
   @type("uint16") kos = 0;
   @type("uint16") downs = 0;
   /** ordem de entrada: a cor em todos contra todos */
@@ -61,6 +64,8 @@ export class Player extends Schema {
   @type("uint16") matchXp = 0;
   /** agente da polícia (o servidor controla-o; fora das equipas e das pontuações) */
   @type("boolean") police = false;
+  /** nível do agente: 1 polícia, 2 SIC, 3 militares (0 = não é agente) */
+  @type("uint8") policeTier = 0;
   /** foi preso: está fora da partida, a ver */
   @type("boolean") arrested = false;
 }
@@ -114,12 +119,14 @@ export class StreetState extends Schema {
   /** partida especial com armas de fogo */
   @type("boolean") firearms = false;
   @type("boolean") policeActive = false;
+  /** nível da polícia na rua (1 polícia, 2 SIC, 3 militares; 0 sem polícia) */
+  @type("uint8") policeTier = 0;
   /** o PROCURADO ("" sem polícia) */
   @type("string") wantedId = "";
   @type("uint32") countdownMs = 0;
   @type("uint8") teamSize = 0;
   @type("uint32") timeLeftMs = MATCH_DURATION_MS;
-  @type("string") winner: "" | Team | "draw" | "player" = "";
+  @type("string") winner: "" | Team | "draw" | "player" | "crew" = "";
   @type({ map: Player }) players = new MapSchema<Player>();
   @type({ map: Npc }) npcs = new MapSchema<Npc>();
   @type({ map: Vehicle }) vehicles = new MapSchema<Vehicle>();

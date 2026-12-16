@@ -10,6 +10,7 @@ import {
   ITEMS,
   ITEM_PICKUP_RANGE,
   LOOSE_ITEM_DESPAWN_MS,
+  resolveCollisions,
   WEAPON_RESPAWN_MS,
   itemRespawnSpot,
   pickUp,
@@ -20,6 +21,9 @@ import {
 import type { EntityMap } from "./ambient";
 import { WeaponDrop } from "./StreetState";
 import type { World } from "./sim";
+
+/** distância mínima de um objecto solto às paredes (m) */
+const LOOSE_ITEM_CLEARANCE = 0.2;
 
 export interface Arsenal {
   map: MapDef;
@@ -64,7 +68,10 @@ export function placeFirearm(ars: Arsenal, id: string, kind: ItemKind, x: number
 /** Deixa um objecto no chão (atirado, trocado, largado). uses: as que lhe restam (0 = novo / não se gasta). */
 export function dropLoose(ars: Arsenal, kind: ItemKind, x: number, z: number, uses: number, now: number): string {
   const id = `loose-${ars.nextLooseId++}`;
-  place(ars, id, kind, x, z);
+  // nunca dentro de uma parede nem fora do mapa (encostado a uma casa, ao cair ou ao ressaltar, o ponto pode lá ir parar):
+  // empurra-se para fora pelo lado mais perto, como os jogadores
+  const p = resolveCollisions({ x, z }, LOOSE_ITEM_CLEARANCE, ars.map.obstacles, ars.map.bounds);
+  place(ars, id, kind, p.x, p.z);
   ars.loose.set(id, { uses, despawnAt: now + LOOSE_ITEM_DESPAWN_MS });
   return id;
 }

@@ -43,7 +43,7 @@ const give = (p: Player, kind: "pistola" | "ak", ammo = ITEMS[kind].durability) 
   Object.assign(p, { weapon: kind, weaponUses: ammo, weaponCount: 1 });
 
 describe("armas de fogo", () => {
-  it("pistola: acerta a 10 m (20 de dano), gasta uma bala e só dispara de 0,4 em 0,4 s", () => {
+  it("38: acerta a 10 m (34 de dano: 3 tiros tiram uma vida), gasta uma bala e só dispara de 0,45 em 0,45 s", () => {
     const s = setup();
     give(s.a, "pistola");
     s.input("a", { punch: true });
@@ -52,9 +52,9 @@ describe("armas de fogo", () => {
     s.tick();
     expect(s.shots).toHaveLength(1);
     expect(s.shots[0]!.targetId).toBe("b");
-    expect(s.b.hp).toBe(HP_PER_LIFE - 20);
+    expect(s.b.hp).toBe(HP_PER_LIFE - 34);
     expect(s.a.weaponUses).toBe(11);
-    s.wait(400);
+    s.wait(450);
     s.input("a", { punch: true });
     s.tick();
     expect(s.shots).toHaveLength(2);
@@ -108,17 +108,18 @@ describe("armas de fogo", () => {
       give(s.a, "pistola");
       Object.assign(s.b, { weapon: shield, weaponUses: ITEMS[shield].durability, weaponCount: 1 });
       let blocked = 0;
-      for (let k = 0; k < 6; k++) {
+      // dois tiros depois de o escudo partir (2 × 34 não chega para tirar a vida)
+      const total = stops + 2;
+      for (let k = 0; k < total; k++) {
         s.input("b", { block: true });
         s.input("a", { punch: true });
         s.tick();
         blocked = s.shots.filter((m) => m.blocked).length;
-        s.wait(400);
+        s.wait(450);
       }
       expect(blocked, shield).toBe(stops);
       expect(s.b.weapon).toBe("");
-      // os tiros seguintes já acertam (com 5 tiros de 20 perde uma vida)
-      expect(s.shots.filter((m) => m.targetId === "b" && !m.blocked)).toHaveLength(6 - stops);
+      expect(s.shots.filter((m) => m.targetId === "b" && !m.blocked)).toHaveLength(total - stops);
     }
   });
 
@@ -162,12 +163,13 @@ describe("armas de fogo", () => {
     void s;
   });
 
-  it("a polícia nunca dispara", () => {
+  it("um agente armado (SIC, militares) dispara com o mesmo motor; com cassetete não", () => {
     const s = setup();
     give(s.a, "pistola");
     s.a.police = true;
+    s.a.policeTier = 2;
     s.input("a", { punch: true });
     s.tick();
-    expect(s.shots).toHaveLength(0);
+    expect(s.shots).toHaveLength(1);
   });
 });

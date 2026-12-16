@@ -12,6 +12,17 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v ? v : undefined)),
+  /** avaliações do jogo por email (Resend): sem chave, ficam só no registo */
+  RESEND_API_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v : undefined)),
+  FEEDBACK_EMAIL_TO: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v : undefined)),
+  /** remetente verificado no Resend; o de teste só entrega no email da própria conta do Resend */
+  FEEDBACK_EMAIL_FROM: z.string().default("Maka Online <onboarding@resend.dev>"),
   COOKIE_DOMAIN: z
     .string()
     .optional()

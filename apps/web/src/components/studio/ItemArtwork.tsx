@@ -136,6 +136,15 @@ export function ItemArtwork({
         </svg>
       );
     }
+    if (kind === "chifres") {
+      return (
+        <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+          <path d="M22 44 C14 38 11 28 14 16 C18 24 23 30 28 34 Z" fill={fill} stroke="rgba(7,25,51,0.45)" strokeWidth="2" strokeLinejoin="round" />
+          <path d="M42 44 C50 38 53 28 50 16 C46 24 41 30 36 34 Z" fill={fill} stroke="rgba(7,25,51,0.45)" strokeWidth="2" strokeLinejoin="round" />
+          <path d="M17 26 L21 27 M47 26 L43 27" stroke="rgba(7,25,51,0.3)" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    }
     if (kind === "lenco") {
       return (
         <svg viewBox="0 0 64 64" className={className} aria-hidden="true">

@@ -9,6 +9,9 @@
  *   Um golpe no agente durante esses 2 s solta o preso.
  * - Agente KO: +MAKA, sai 3 s depois e chega um reforço 20 s mais tarde (se houver lugar).
  * - Vão-se embora (passados pelo menos 30 s) quando o MAKA desce abaixo de 20.
+ * - Níveis (policeTierFor): com muito alvoroço (agentes KO, MAKA preso nos 100%) chegam a SIC (alguns com 38) e depois
+ *   os militares (todos armados). Os armados disparam de longe até o alvo ficar fraco, depois vão prendê-lo.
+ * - Resgate: cada preso fica à guarda do agente que o prendeu; se esse agente for posto KO, os presos voltam ao jogo.
  *
  * Chamar tickPolice uma vez por tick, depois do tickWorld (usa os golpes do tick) e antes de limpar world.events.
  */
@@ -21,6 +24,8 @@ import {
   ITEMS,
   POLICE_AI_HZ,
   POLICE_ATTACK_COOLDOWN_MS,
+  POLICE_CHASE_SPEED,
+  POLICE_MAX_CHASERS,
   POLICE_BATON,
   POLICE_DOWN_REMOVE_MS,
   POLICE_HP,
@@ -32,8 +37,27 @@ import {
   POLICE_REINFORCE_MS,
   POLICE_SHIELD,
   POLICE_SHIELD_CHANCE,
+  POLICE_AIM_ERROR_DEG,
+  POLICE_AK_BURST,
+  POLICE_AK_PAUSE_MS,
+  POLICE_ESCALATE_HEAT_EVERY_MS,
+  POLICE_ESCALATE_SPAWN,
+  POLICE_FIRE_RANGE_FACTOR,
+  POLICE_GUN_AMMO,
+  POLICE_PISTOL_PAUSE_MS,
+  POLICE_TIER_EXTRA,
+  POLICE_TIER_GUN_CHANCE,
+  POLICE_TIER_HP,
+  POLICE_TIER_LABEL,
+  POLICE_TIER_LOOK,
+  MILITARY_AK_CHANCE,
+  RESCUE_HP,
+  RESCUE_INVULN_MS,
   TICK_MS,
   arrestable,
+  policeTierFor,
+  segmentRectHit,
+  type PoliceTier,
   dropAll,
   policeLimit,
   type InputMessage,
@@ -41,7 +65,17 @@ import {
   type PoliceMessage,
 } from "@maka/shared";
 import { Player, Vehicle } from "./StreetState";
-import { bumpAction, cancelAction, dropStack, enqueueInput, freeSpotNear, newRuntime, type PlayerRuntime, type World } from "./sim";
+import {
+  bumpAction,
+  cancelAction,
+  dropStack,
+  enqueueInput,
+  freeSpotNear,
+  newRuntime,
+  safeSpotNear,
+  type PlayerRuntime,
+  type World,
+} from "./sim";
 
 /** Onde a sala guarda os jogadores e os carros (MapSchema na sala, Map nos testes). */
 export interface PoliceHost {
@@ -69,6 +103,11 @@ interface Officer {
   stuckMs: number;
   sidestepUntil: number;
   sidestepDir: number;
+  /** armados: tiros que faltam desta rajada, quando sai o próximo, e para onde aponta */
+  burstLeft: number;
+  burstNextAt: number;
+  nextVolleyAt: number;
+  aimDir: number | undefined;
 }
 
 export interface PoliceForce {
@@ -88,6 +127,13 @@ export interface PoliceForce {
   /** para a sala enviar como MSG.police (e limpar) */
   messages: PoliceMessage[];
   car: { id: string; x: number; z: number; dir: number } | null;
+  /** nível actual (1 polícia, 2 SIC, 3 militares) e os pontos de alvoroço que o fazem subir */
+  tier: PoliceTier;
+  points: number;
+  /** tempo acumulado com o MAKA a 100% (cada POLICE_ESCALATE_HEAT_EVERY_MS vale um ponto) */
+  heatMaxMs: number;
+  /** presos à guarda de cada agente (resgatados se ele for posto KO) */
+  prisoners: Map<string, string[]>;
 }
 
 export function createPolice(rand: () => number = Math.random): PoliceForce {
@@ -104,6 +150,10 @@ export function createPolice(rand: () => number = Math.random): PoliceForce {
     rand,
     messages: [],
     car: null,
+    tier: 1,
+    points: 0,
+    heatMaxMs: 0,
+    prisoners: new Map(),
   };
 }
 
@@ -121,15 +171,28 @@ export function tickPolice(world: World, force: PoliceForce, host: PoliceHost): 
     return;
   }
 
-  // agentes que caíram neste tick: +MAKA, reforço daqui a 20 s
+  // agentes que caíram neste tick: +MAKA, reforço daqui a 20 s, os presos dele voltam ao jogo, +1 ponto de alvoroço
   for (const ev of world.events) {
     if (!ev.lifeLost || !force.officers.has(ev.targetId) || force.removeAt.has(ev.targetId)) continue;
     force.removeAt.set(ev.targetId, now + POLICE_DOWN_REMOVE_MS);
     force.reinforceAt.push(now + POLICE_REINFORCE_MS);
     host.addHeat(POLICE_KO_HEAT);
+    force.points++;
     force.messages.push({ type: "ko", policeId: ev.targetId, attackerId: ev.attackerId });
     world.log?.(`[polícia] ${ev.targetId} KO por ${world.players.get(ev.attackerId)?.name ?? ev.attackerId}`);
+    rescue(world, force, host, ev.targetId, ev.attackerId);
   }
+
+  // MAKA preso nos 100% com a polícia na rua também conta como alvoroço
+  if (host.heat() >= HEAT_MAX) {
+    force.heatMaxMs += TICK_MS;
+    while (force.heatMaxMs >= POLICE_ESCALATE_HEAT_EVERY_MS) {
+      force.heatMaxMs -= POLICE_ESCALATE_HEAT_EVERY_MS;
+      force.points++;
+    }
+  }
+  const tier = policeTierFor(force.points);
+  if (tier > force.tier) escalate(world, force, host, tier);
   // levados os que estão no chão há 3 s
   for (const [id, at] of force.removeAt) {
     if (now < at) continue;
@@ -139,7 +202,7 @@ export function tickPolice(world: World, force: PoliceForce, host: PoliceHost): 
   // reforços (se ainda houver lugar)
   force.reinforceAt = force.reinforceAt.filter((at) => {
     if (now < at) return true;
-    if (aliveOfficers(world, force) < policeLimit(fighters.length)) {
+    if (aliveOfficers(world, force) < policeLimit(fighters.length) + POLICE_TIER_EXTRA[force.tier]) {
       const id = spawnOfficer(world, force, host);
       force.messages.push({ type: "reinforce", policeId: id, count: aliveOfficers(world, force) });
     }
@@ -147,7 +210,8 @@ export function tickPolice(world: World, force: PoliceForce, host: PoliceHost): 
   });
 
   // vão-se embora quando a confusão acalma
-  const holding = [...force.officers.values()].some((o) => o.holdId);
+  // (só conta quem está de pé: um agente caído já não segura ninguém)
+  const holding = [...force.officers].some(([oid, o]) => o.holdId && !world.players.get(oid)?.out);
   if ((now - force.startedAt >= POLICE_MIN_EVENT_MS && host.heat() < POLICE_LEAVE_HEAT && !holding) || fighters.length === 0) {
     leave(world, force, host);
     return;
@@ -164,17 +228,25 @@ export function tickPolice(world: World, force: PoliceForce, host: PoliceHost): 
     if (!p || !rt || p.out) continue;
     if (think) decide(world, force, id, p, rt, o, chasing);
     hold(world, force, id, p, rt, o);
+    // armados: os tiros da rajada saem tick a tick, ao ritmo da arma
+    let shoot = false;
+    if (o.burstLeft > 0 && now >= o.burstNextAt && gunReady(p)) {
+      shoot = true;
+      o.burstLeft--;
+      o.burstNextAt = now + ITEMS[p.weapon as "pistola" | "ak"].gun!.intervalMs + TICK_MS;
+    }
     const input: InputMessage = {
       seq: ++o.seq,
       dx: o.dx,
       dz: o.dz,
-      punch: o.punch,
+      punch: o.punch || shoot,
       grab: false,
       block: o.block,
       use: false,
       swap: false,
       drop: false,
       fire: false,
+      ...(shoot && o.aimDir !== undefined ? { aimDir: o.aimDir } : {}),
     };
     o.punch = false;
     enqueueInput(p, rt, input);
@@ -210,6 +282,9 @@ function start(world: World, force: PoliceForce, host: PoliceHost, fighterCount:
   force.active = true;
   force.startedAt = world.nowMs;
   force.reinforceAt = [];
+  force.tier = 1;
+  force.points = 0;
+  force.heatMaxMs = 0;
   force.wantedId = "";
   pickWanted(world, force);
   const wanted = world.players.get(force.wantedId);
@@ -239,6 +314,11 @@ function leave(world: World, force: PoliceForce, host: PoliceHost) {
   force.active = false;
   force.wantedId = "";
   force.reinforceAt = [];
+  // os presos que ninguém resgatou foram levados: ficam presos até ao fim
+  force.prisoners.clear();
+  force.tier = 1;
+  force.points = 0;
+  force.heatMaxMs = 0;
   force.messages.push({ type: "leave" });
   world.log?.("[polícia] foi-se embora");
 }
@@ -247,6 +327,7 @@ function removeOfficer(world: World, force: PoliceForce, host: PoliceHost, id: s
   const o = force.officers.get(id);
   if (o?.holdId) releaseHold(o);
   force.officers.delete(id);
+  force.prisoners.delete(id);
   force.removeAt.delete(id);
   world.runtime.delete(id);
   host.players.delete(id);
@@ -257,22 +338,31 @@ function spawnOfficer(world: World, force: PoliceForce, host: PoliceHost): strin
   const car = force.car ?? { x: 0, z: 0, dir: 0 };
   const a = force.rand() * Math.PI * 2;
   const spot = freeSpotNear(host.map, car.x + Math.sin(a) * 2.2, car.z + Math.cos(a) * 2.2);
+  const tier = force.tier;
   const p = new Player();
   p.id = id;
-  p.name = "Polícia";
+  p.name = tier === 3 ? "Militar" : POLICE_TIER_LABEL[tier];
   p.police = true;
+  p.policeTier = tier;
   p.bot = true;
   p.team = "blue";
-  p.look = POLICE_LOOK;
-  p.hp = POLICE_HP;
+  p.look = POLICE_TIER_LOOK[tier] ?? POLICE_LOOK;
+  p.hp = POLICE_TIER_HP[tier] ?? POLICE_HP;
   p.lives = 1;
   p.level = 1;
   p.x = spot.x;
   p.z = spot.z;
   p.dir = a;
-  const shield = force.rand() < POLICE_SHIELD_CHANCE;
-  p.weapon = shield ? POLICE_SHIELD : POLICE_BATON;
-  p.weaponUses = POLICE_ITEM_USES;
+  if (force.rand() < POLICE_TIER_GUN_CHANCE[tier]) {
+    // armado: SIC com a 38; militares com a AK (alguns com a 38)
+    const gun = tier === 3 && force.rand() < MILITARY_AK_CHANCE ? "ak" : "pistola";
+    p.weapon = gun;
+    p.weaponUses = POLICE_GUN_AMMO[gun];
+  } else {
+    const shield = force.rand() < POLICE_SHIELD_CHANCE;
+    p.weapon = shield ? POLICE_SHIELD : POLICE_BATON;
+    p.weaponUses = POLICE_ITEM_USES;
+  }
   p.weaponCount = 1;
   const rt = newRuntime("");
   host.players.set(id, p);
@@ -292,8 +382,63 @@ function spawnOfficer(world: World, force: PoliceForce, host: PoliceHost): strin
     stuckMs: 0,
     sidestepUntil: 0,
     sidestepDir: 1,
+    burstLeft: 0,
+    burstNextAt: 0,
+    nextVolleyAt: world.nowMs + 800,
+    aimDir: undefined,
   });
   return id;
+}
+
+/** Mais alvoroço: sobe o nível e chegam já agentes do nível novo (os reforços seguintes também são dele). */
+function escalate(world: World, force: PoliceForce, host: PoliceHost, tier: PoliceTier) {
+  force.tier = tier;
+  for (let i = 0; i < POLICE_ESCALATE_SPAWN; i++) spawnOfficer(world, force, host);
+  force.messages.push({ type: "escalate", tier, count: aliveOfficers(world, force) });
+  world.log?.(`[polícia] o alvoroço subiu: chegou ${POLICE_TIER_LABEL[tier]}`);
+}
+
+/** O agente que tinha presos foi posto KO: os presos dele voltam ao jogo ali ao lado. */
+function rescue(world: World, force: PoliceForce, host: PoliceHost, officerId: string, attackerId: string) {
+  const ids = force.prisoners.get(officerId);
+  force.prisoners.delete(officerId);
+  if (!ids?.length) return;
+  const cop = world.players.get(officerId);
+  const freed: string[] = [];
+  for (const pid of ids) {
+    const p = world.players.get(pid);
+    const rt = world.runtime.get(pid);
+    if (!p || !rt || !p.arrested) continue;
+    const a = force.rand() * Math.PI * 2;
+    // ao lado do agente, mas fora da estrada (o carro da polícia pára na faixa)
+    const spot = safeSpotNear(host.map, (cop?.x ?? p.x) + Math.sin(a) * 0.5, (cop?.z ?? p.z) + Math.cos(a) * 0.5);
+    p.x = spot.x;
+    p.z = spot.z;
+    p.arrested = false;
+    p.out = false;
+    p.lives = Math.max(1, p.lives);
+    p.hp = RESCUE_HP;
+    p.anim = "idle";
+    rt.queue.length = 0;
+    cancelAction(rt);
+    rt.downUntil = 0;
+    rt.stunnedUntil = 0;
+    rt.respawnPending = false;
+    rt.invulnUntil = world.nowMs + RESCUE_INVULN_MS;
+    bumpAction(p);
+    freed.push(pid);
+    world.log?.(`[polícia] ${p.name} foi resgatado por ${world.players.get(attackerId)?.name ?? attackerId}`);
+  }
+  if (freed.length) force.messages.push({ type: "rescue", policeId: officerId, attackerId, freed });
+}
+
+const gunReady = (p: Player) => (p.weapon === "pistola" || p.weapon === "ak") && p.weaponUses > 0;
+
+/** Há parede entre os dois? */
+function wallBetween(map: MapDef | undefined, a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+  if (!map) return false;
+  for (const o of map.obstacles) if (segmentRectHit(a.x, a.z, b.x, b.z, o, 0.05)) return true;
+  return false;
 }
 
 /** O procurado: quem mais bateu (entre os lutadores de pé); fica o mesmo enquanto não sair. */
@@ -380,14 +525,16 @@ function decide(
     return;
   }
 
-  // alvo: o procurado (até 2 agentes); os outros vão ao lutador mais perto que ainda não tenha 2 atrás
+  // alvo: o procurado (até POLICE_MAX_CHASERS agentes); os outros vão ao lutador mais perto
+  // que ainda não tenha agentes suficientes atrás
+  const cap = POLICE_MAX_CHASERS;
   let target: Player | undefined;
   const wanted = world.players.get(force.wantedId);
-  if (wanted && isFighter(wanted) && (chasing.get(force.wantedId) ?? 0) < 2) target = wanted;
+  if (wanted && isFighter(wanted) && (chasing.get(force.wantedId) ?? 0) < cap) target = wanted;
   if (!target) {
     let bestD = Infinity;
     for (const [tid, t] of world.players) {
-      if (!isTarget(t) || (chasing.get(tid) ?? 0) >= 2) continue;
+      if (!isTarget(t) || (chasing.get(tid) ?? 0) >= cap) continue;
       const d = Math.hypot(t.x - p.x, t.z - p.z);
       if (d < bestD) {
         bestD = d;
@@ -405,6 +552,31 @@ function decide(
   const trt = world.runtime.get(target.id);
   const d = Math.hypot(target.x - p.x, target.z - p.z);
   const down = !!trt && now < trt.downUntil;
+
+  // armado sem balas: passa ao cassetete
+  if ((p.weapon === "pistola" || p.weapon === "ak") && p.weaponUses <= 0) {
+    p.weapon = POLICE_BATON;
+    p.weaponUses = POLICE_ITEM_USES;
+  }
+  // armado: dispara de longe enquanto o alvo está de pé e forte; fraco ou no chão, vai prendê-lo
+  if (gunReady(p) && !arrestable(target, down)) {
+    const gun = ITEMS[p.weapon as "pistola" | "ak"].gun!;
+    if (d <= gun.range * POLICE_FIRE_RANGE_FACTOR && !wallBetween(world.map, p, target)) {
+      face(o, p, target);
+      if (o.burstLeft === 0 && now >= o.nextVolleyAt) {
+        const err = ((force.rand() * 2 - 1) * POLICE_AIM_ERROR_DEG * Math.PI) / 180;
+        o.aimDir = Math.atan2(target.x - p.x, target.z - p.z) + err;
+        const ak = p.weapon === "ak";
+        o.burstLeft = ak ? POLICE_AK_BURST : 1;
+        o.burstNextAt = now;
+        o.nextVolleyAt = now + (ak ? POLICE_AK_PAUSE_MS : POLICE_PISTOL_PAUSE_MS) * (0.8 + force.rand() * 0.5);
+      }
+      return;
+    }
+    // longe ou sem linha de tiro: aproxima-se
+    steer(o, p, target.x, target.z, now);
+    return;
+  }
 
   // no chão ou fraco, e ao alcance: prende
   if (d <= ARREST_RANGE && arrestable(target, down) && !holdingAlready(force, target.id)) {
@@ -461,6 +633,8 @@ function hold(world: World, force: PoliceForce, id: string, p: Player, rt: Playe
   cancelAction(trt);
   bumpAction(t);
   o.holdId = "";
+  // fica à guarda deste agente: se ele for posto KO, o preso volta ao jogo
+  force.prisoners.set(id, [...(force.prisoners.get(id) ?? []), t.id]);
   force.messages.push({ type: "arrest", policeId: id, targetId: t.id });
   world.log?.(`[polícia] ${t.name} foi preso`);
   if (force.wantedId === t.id) force.wantedId = "";
@@ -488,8 +662,8 @@ function steer(o: Officer, p: Player, x: number, z: number, now: number) {
   }
   let a = Math.atan2(x - p.x, z - p.z);
   if (now < o.sidestepUntil) a += (Math.PI / 2) * o.sidestepDir;
-  o.dx = Math.sin(a);
-  o.dz = Math.cos(a);
+  o.dx = Math.sin(a) * POLICE_CHASE_SPEED;
+  o.dz = Math.cos(a) * POLICE_CHASE_SPEED;
 }
 
 function face(o: Officer, p: Player, t: Player) {

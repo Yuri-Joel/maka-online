@@ -22,7 +22,7 @@ export interface BodyOption extends Option {
 export interface ColorOption extends Option {
   color: string;
 }
-export type HatKind = "bone" | "chapeu" | "gorro" | "lenco";
+export type HatKind = "bone" | "chapeu" | "gorro" | "lenco" | "chifres";
 export interface HatOption extends Option {
   kind: HatKind | null;
   color: string;
@@ -79,6 +79,7 @@ export const HATS = [
   { id: "bone_branco", label: "Boné branco", level: 1, kind: "bone", color: "#f1f5f9" },
   { id: "gorro", label: "Gorro", level: 2, kind: "gorro", color: "#166534" },
   { id: "lenco", label: "Lenço", level: 3, kind: "lenco", color: "#dc2626" },
+  { id: "chifres", label: "Chifres", level: 6, kind: "chifres", color: "#e8dcc0" },
   { id: "chapeu_palha", label: "Chapéu de palha", level: 5, kind: "chapeu", color: "#d6b46a" },
   { id: "bone_dourado", label: "Boné dourado", level: 10, kind: "bone", color: "#d4a017" },
 ] as const satisfies readonly HatOption[];

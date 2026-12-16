@@ -6,6 +6,24 @@ export const metadata: Metadata = {
   description: "Quem faz o Maka Online.",
 };
 
+/** Quem fez (só os nomes de código). */
+const DEVS = [
+  { codename: "adobeCss", role: "Código, servidor e porrada" },
+  { codename: "DevCC", role: "Mapas, bonecos e confusão" },
+];
+
+/** Frases de zueira (sem ofender ninguém). */
+const ZUEIRA = [
+  "Queres saber quem fez? Primeiro ganha uma partida, depois falamos kkkk",
+  "O programador não dorme, só faz respawn.",
+  "Se o teu boneco caiu, a culpa é da net, nunca do teu dedo kkk",
+  "Bug não é bug, é a polícia do bairro a trabalhar.",
+  "A zungueira vende água, nós vendemos confusão. Grátis.",
+  "Levou 3 tiros de 38 e ainda quer falar? Volta pra fila kkkk",
+  "Quem tem aura não discute, só bate.",
+  "Este jogo foi testado no candongueiro, entre o Golf 2 e a Ilha.",
+];
+
 const CREDITS = [
   { what: "Bonecos e animações", who: "Quaternius (Universal Base Characters e Universal Animation Library)", license: "CC0" },
   { what: "Carros", who: "Kenney (Car Kit)", license: "CC0" },
@@ -21,23 +39,38 @@ export default function DevelopersPage() {
         </Link>
         <h1 className="mt-4 font-display text-4xl tracking-wide text-accent-yellow">DESENVOLVEDORES</h1>
 
-        <section className="mt-6 flex flex-col items-center gap-5 rounded-2xl border-3 border-candongueiro-blue bg-surface-card p-6 sm:flex-row sm:items-center">
-          {/* eslint-disable-next-line @next/next/no-img-element -- foto de perfil, sem precisar de configurar o next/image */}
-          <img
-            src="https://avatars.githubusercontent.com/u/130356961?s=400&v=4"
-            alt="Foto de Yuri Joel Kinavuidi Gomes"
-            width={128}
-            height={128}
-            className="h-32 w-32 shrink-0 rounded-2xl border-4 border-accent-yellow object-cover"
-          />
-          <div className="text-center sm:text-left">
-            <h2 className="text-2xl font-extrabold">Yuri Joel Kinavuidi Gomes</h2>
-            <p className="mt-1 text-lg font-semibold text-text-muted">Criador e programador do Maka Online</p>
-            <p className="mt-3 text-base font-bold">
-              Queres saber para quê? Você joga só kkkkk.{" "}
-              <span className="text-accent-yellow">Boa sorte, campeão!</span>
-            </p>
-          </div>
+        <section className="mt-6 rounded-2xl border-3 border-candongueiro-blue bg-surface-card p-6 text-center">
+          <p className="font-display text-3xl tracking-wide">QUERES SABER PORQUÊ?</p>
+          <p className="mt-2 text-xl font-extrabold text-accent-yellow">Joga e diverte-te. kkkkk</p>
+          <Link
+            href="/"
+            className="mt-5 inline-block rounded-xl border-b-4 border-accent-yellow-dark bg-accent-yellow px-6 py-2.5 font-display text-lg text-text-dark"
+          >
+            BORA JOGAR
+          </Link>
+        </section>
+
+        <section className="mt-8">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-accent-yellow">Feito por</h2>
+          <ul className="mt-2 grid gap-3 sm:grid-cols-2">
+            {DEVS.map((d) => (
+              <li key={d.codename} className="rounded-2xl border-2 border-white/10 bg-surface-card/70 px-4 py-3">
+                <p className="text-3xl font-extrabold tracking-wide">{d.codename}</p>
+                <p className="text-sm font-semibold text-text-muted">{d.role}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="mt-8">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-accent-yellow">Palavras dos devs</h2>
+          <ul className="mt-2 space-y-2">
+            {ZUEIRA.map((z) => (
+              <li key={z} className="rounded-xl border-l-4 border-accent-yellow bg-surface-card/70 px-4 py-2.5 text-base font-bold">
+                {z}
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section className="mt-8">

@@ -5,6 +5,8 @@ import { Client, type Room } from "@colyseus/sdk";
 import {
   BAIRRO_MAP,
   DEFAULT_AVATAR,
+  FIREARM_MIN_GAP,
+  FIREARM_WAVES_MS,
   MSG,
   MatchEndedMessageSchema,
   MatchResultsBodySchema,
@@ -15,6 +17,7 @@ import {
   TICK_DT,
   encodeLook,
   matchXp,
+  onRoad,
   type InputMessageIn,
   type MatchResultsBody,
 } from "@maka/shared";
@@ -30,7 +33,7 @@ let server: Server;
 beforeAll(async () => {
   const { StreetRoom } = await import("../src/rooms/StreetRoom");
   server = new Server({ transport: new WebSocketTransport(), greet: false });
-  StreetRoom.timing = { lobbyMs: 0, squadWaitMs: 0, quickFillMs: 10_000 };
+  StreetRoom.timing = { lobbyMs: 0, squadWaitMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
   // sem figurantes (contam-se jogadores); há um teste próprio para eles
   StreetRoom.crowdSize = 0;
   server.define(ROOM_NAME, StreetRoom).filterBy(["roomCode", "mode", "public", "band"]);
@@ -41,9 +44,9 @@ afterAll(async () => {
   await server.gracefullyShutdown(false);
 });
 
-async function clientFor(sub: string, nickname = sub, look?: string) {
+async function clientFor(sub: string, nickname = sub, look?: string, crew?: { id: string; name: string }) {
   const c = new Client(URL);
-  c.auth.token = await signPlayerToken({ sub, nickname, guest: true, look }, SECRET, "1h");
+  c.auth.token = await signPlayerToken({ sub, nickname, guest: true, look, ...(crew ? { crew } : {}) }, SECRET, "1h");
   return c;
 }
 
@@ -262,37 +265,28 @@ describe("StreetRoom", () => {
     await b.leave();
   });
 
-  it("partida com armas de fogo: anuncia-se e ao fim do tempo aparecem a pistola (no candongueiro) e a AK (na praça)", async () => {
+  it("armas de fogo em todas as partidas: cada vaga põe uma 38 e uma AK em sítios ao acaso, longe uma da outra", async () => {
     const { StreetRoom } = await import("../src/rooms/StreetRoom");
-    StreetRoom.firearms = { every: 1, delayMs: 300 };
+    StreetRoom.firearms = { waves: [200, 400] };
     try {
       const a = await (await clientFor("u-guns-a")).joinOrCreate(ROOM_NAME, { roomCode: "ARMAS1", mode: "ffa" });
       const st = () => a.state as { firearms: boolean; weapons: Map<string, { kind: string; x: number; z: number }> };
       await until(() => st().firearms === true);
-      await until(() => st().weapons.has("fa-pistola") && st().weapons.has("fa-ak"), 3000);
-      const spots = BAIRRO_MAP.firearmSpots!;
-      const pick = (id: string) => {
-        const w = st().weapons.get(id)!;
-        return { kind: w.kind, x: w.x, z: w.z };
-      };
-      for (const [id, kind, at] of [
-        ["fa-pistola", "pistola", spots.pistola],
-        ["fa-ak", "ak", spots.ak],
-      ] as const) {
-        expect(pick(id).kind).toBe(kind);
-        expect(pick(id).x).toBeCloseTo(at.x, 3);
-        expect(pick(id).z).toBeCloseTo(at.z, 3);
+      await until(() => st().weapons.has("fa-pistola-0") && st().weapons.has("fa-ak-0"), 3000);
+      await until(() => st().weapons.has("fa-pistola-1") && st().weapons.has("fa-ak-1"), 3000);
+      for (const wave of [0, 1]) {
+        const g = st().weapons.get(`fa-pistola-${wave}`)!;
+        const k = st().weapons.get(`fa-ak-${wave}`)!;
+        expect(g.kind).toBe("pistola");
+        expect(k.kind).toBe("ak");
+        expect(Math.hypot(g.x - k.x, g.z - k.z)).toBeGreaterThanOrEqual(FIREARM_MIN_GAP);
+        expect(onRoad(g, BAIRRO_MAP.lanes)).toBe(false);
+        expect(onRoad(k, BAIRRO_MAP.lanes)).toBe(false);
       }
       await a.leave();
     } finally {
-      StreetRoom.firearms = { every: 5, delayMs: 60_000 };
+      StreetRoom.firearms = { waves: FIREARM_WAVES_MS };
     }
-    // as outras partidas (a 1.ª de um grupo) não têm armas de fogo
-    const b = await (await clientFor("u-guns-b")).joinOrCreate(ROOM_NAME, { roomCode: "ARMAS2", mode: "ffa" });
-    await until(() => !!me(b));
-    await wait(100);
-    expect((b.state as { firearms: boolean }).firearms).toBe(false);
-    await b.leave();
   });
 
   it("figurantes: estão no estado como npc, não contam para o placar nem para a lotação", async () => {
@@ -339,9 +333,9 @@ describe("StreetRoom", () => {
   describe("modos", () => {
     it("equipas sem gente suficiente: no fim da contagem passa a todos contra todos e avisa", async () => {
       const { StreetRoom } = await import("../src/rooms/StreetRoom");
-      StreetRoom.timing = { lobbyMs: 400, squadWaitMs: 0, quickFillMs: 10_000 };
+      StreetRoom.timing = { lobbyMs: 400, squadWaitMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
       try {
-        const a = await (await clientFor("u-mode-a")).joinOrCreate(ROOM_NAME, { roomCode: "MODOTE", mode: "team", teamSize: 3 });
+        const a = await (await clientFor("u-mode-a")).joinOrCreate(ROOM_NAME, { roomCode: "MDTEAM", mode: "team", teamSize: 3 });
         const notices: Array<{ kind: string; text: string }> = [];
         a.onMessage(MSG.notice, (n) => notices.push(n));
         const b = await (await clientFor("u-mode-b")).joinById(a.roomId);
@@ -357,8 +351,38 @@ describe("StreetRoom", () => {
         await a.leave();
         await b.leave();
       } finally {
-        StreetRoom.timing = { lobbyMs: 0, squadWaitMs: 0, quickFillMs: 10_000 };
+        StreetRoom.timing = { lobbyMs: 0, squadWaitMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
       }
+    });
+
+    it("grupo contra grupo: sem grupo não entra; espera 2 grupos com 2 cada (ímpares servem); colegas não se magoam", async () => {
+      const tribal = { id: "crew-tribal", name: "Os Tribal" };
+      const udc = { id: "crew-udc", name: "A UDC" };
+      // sem grupo activo: recusado
+      await expect(
+        (await clientFor("u-cw-none")).joinOrCreate(ROOM_NAME, { roomCode: "GRUPAA", mode: "crews" }),
+      ).rejects.toThrow(/crew_required/);
+      const a = await (await clientFor("u-cw-a", "a", undefined, tribal)).joinOrCreate(ROOM_NAME, { roomCode: "GRUPAA", mode: "crews" });
+      const st = () => a.state as { phase: string; mode: string; players: Map<string, P & { crewId: string }> };
+      const b = await (await clientFor("u-cw-b", "b", undefined, tribal)).join(ROOM_NAME, { roomCode: "GRUPAA" });
+      const c = await (await clientFor("u-cw-c", "c", undefined, tribal)).join(ROOM_NAME, { roomCode: "GRUPAA" });
+      const d = await (await clientFor("u-cw-d", "d", undefined, udc)).join(ROOM_NAME, { roomCode: "GRUPAA" });
+      await until(() => st().players.size === 4);
+      // 3 contra 1: ainda à espera
+      await wait(150);
+      expect(st().phase).toBe("waiting");
+      const e = await (await clientFor("u-cw-e", "e", undefined, udc)).join(ROOM_NAME, { roomCode: "GRUPAA" });
+      // 3 contra 2: começa
+      await until(() => st().phase === "playing");
+      expect(st().mode).toBe("crews");
+      // os do mesmo grupo começam juntos
+      const pa = st().players.get(a.sessionId)!;
+      const near = [b, c].some((x) => {
+        const q = st().players.get(x.sessionId)!;
+        return Math.hypot(q.x - pa.x, q.z - pa.z) < 6;
+      });
+      expect(near).toBe(true);
+      for (const x of [a, b, c, d, e]) await x.leave();
     });
 
     it("esquadrões: sem adversário, entra um líder bot; cada líder tem o seu esquadrão", async () => {
@@ -375,6 +399,16 @@ describe("StreetRoom", () => {
       a.send(MSG.order, { order: "attack" });
       a.send(MSG.order, { order: "dança" });
       await wait(100);
+      // o amigo chega atrasado só com o código (como o web): fica com o lugar do líder bot e com o seu esquadrão
+      const b = await (await clientFor("u-squad-late")).join(ROOM_NAME, { roomCode: "SQUADS" });
+      expect(b.roomId).toBe(a.roomId);
+      await until(() => !players().has(chefe.id) && players().size === 6);
+      const now = [...players().values()];
+      expect(now.filter((p) => !p.bot)).toHaveLength(2);
+      expect(players().get(b.sessionId)!.team).toBe(chefe.team);
+      expect(now.filter((p) => p.leaderId === b.sessionId)).toHaveLength(2);
+      expect(now.some((p) => p.leaderId === chefe.id)).toBe(false);
+      await b.leave();
       await a.leave();
     });
 

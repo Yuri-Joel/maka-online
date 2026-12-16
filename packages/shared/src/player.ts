@@ -46,6 +46,9 @@ export const PlayerStateSchema = z.object({
   look: z.string(),
   /** id da conta (Player.id da api), para "Adicionar amigo" no fim da partida */
   uid: z.string(),
+  /** grupo por que joga (id e nome; "" sozinho). Do mesmo grupo = do mesmo lado. */
+  crewId: z.string(),
+  crewName: z.string(),
   /** KOs que fez (tirou uma vida a um inimigo) e que sofreu */
   kos: z.int(),
   downs: z.int(),
@@ -62,6 +65,8 @@ export const PlayerStateSchema = z.object({
   matchXp: z.int(),
   /** agente da polícia (controlado pelo servidor; não conta para equipas nem pontuações) */
   police: z.boolean(),
+  /** nível do agente: 1 polícia, 2 SIC, 3 militares (0 = não é agente) */
+  policeTier: z.int().min(0).max(3),
   /** foi preso: saiu da partida e está a ver */
   arrested: z.boolean(),
   /** muda a cada nova acção (golpe, agarrar, levar um golpe), para o cliente recomeçar a animação */
@@ -78,6 +83,7 @@ export const StreetStateSchema = z.object({
   /** partida especial com armas de fogo */
   firearms: z.boolean(),
   policeActive: z.boolean(),
+  policeTier: z.int().min(0).max(3),
   /** id do PROCURADO ("" sem polícia) */
   wantedId: z.string(),
   /** contagem antes de começar (phase = "waiting"), em ms */
@@ -94,7 +100,7 @@ export const StreetStateSchema = z.object({
   /** nível de confusão (MAKA), 0..HEAT_MAX: sobe com cada golpe que acerta e desce com o tempo */
   heat: z.number(),
   /** vencedor quando phase = "ended"; "" durante a partida */
-  winner: z.enum(["", "red", "blue", "draw", "player"]),
+  winner: z.enum(["", "red", "blue", "draw", "player", "crew"]),
   players: z.record(z.string(), PlayerStateSchema),
 });
 export type StreetState = z.infer<typeof StreetStateSchema>;

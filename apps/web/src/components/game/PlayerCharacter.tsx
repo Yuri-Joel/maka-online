@@ -3,7 +3,7 @@
 import { Billboard, Text } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import { PLAYER_SPEED, decodeLook, type Anim, type Team, type WeaponKind } from "@maka/shared";
-import { Suspense, useMemo, useRef } from "react";
+import { Suspense, memo, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { avatarLookFromConfig } from "@/lib/avatarLook";
 import { sampleMoroteArc, samplePoliceDisembark } from "@/lib/fx";
@@ -18,10 +18,45 @@ const BOT_VARIANTS: readonly KenneyVariant[] = ["small", "large", "medium", "fem
  * Aparência escolhida pelo jogador (Player.look), com a cor da equipa no sítio que ele escolheu.
  * Sem ela (bots, polícia, versão antiga): alterna entre adolescentes e adultos a partir do nome.
  */
-function lookFor(name: string, shirt: string, encoded?: string, police?: boolean): AvatarLook {
+function lookFor(name: string, shirt: string, encoded?: string, police?: boolean, policeTier = 1): AvatarLook {
   let h = 0;
   for (const c of name || "maka") h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const safeShirt = shirt || "#0057B8";
+
+  if (police && policeTier === 2) {
+    // SIC: à paisana, casaco escuro e ganga, sem boné
+    return {
+      sex: "male",
+      modelVariant: "large",
+      shirt: "#1f2937",
+      pants: "#25456b",
+      shoes: "#111111",
+      hair: "#141010",
+      skin: BOT_SKINS[h % BOT_SKINS.length]!,
+      footwear: "tenis",
+      shorts: false,
+      shirtStyle: "street",
+      hairStyle: "fade",
+    };
+  }
+  if (police && policeTier === 3) {
+    // militares: verde tropa, calças camufladas e gorro
+    return {
+      sex: "male",
+      modelVariant: "large",
+      shirt: "#4d5d2f",
+      pants: "#4d5d2f",
+      shoes: "#111111",
+      hair: "#141010",
+      skin: BOT_SKINS[h % BOT_SKINS.length]!,
+      footwear: "tenis",
+      shorts: false,
+      camo: true,
+      shirtStyle: "tee",
+      hairStyle: "fade",
+      hat: { kind: "gorro", color: "#3f4a25" },
+    };
+  }
 
   if (police) {
     return {
@@ -103,19 +138,46 @@ interface PlayerCharacterProps {
   streak?: number;
   /** agente da polícia: farda com "P" branco, sirene no chão */
   police?: boolean;
+  /** nível do agente: 1 polícia (farda), 2 SIC (à paisana), 3 militares (verde tropa) */
+  policeTier?: number;
   /** o PROCURADO (a polícia vai atrás dele) */
   wanted?: boolean;
   /** está a ser preso (algemado) */
   held?: boolean;
   /** esconde o corpo local na visão de 1ª pessoa */
   hideBody?: boolean;
+  /** grupo por que joga (nome e cor), mostrado por baixo do nome */
+  crew?: { name: string; color: string } | null;
 }
+
+/**
+ * Só volta a desenhar (React) quando uma prop muda de valor. O GameClient desenha-se várias vezes por segundo
+ * (relógio, carros, ping) e passa objectos novos a cada vez (crew, leader, civilian): sem isto, todos os bonecos
+ * (até 30, com os figurantes e a polícia) e o equipamento deles eram refeitos em cada uma, o que num telemóvel
+ * dava solavancos. A posição e a animação não passam por aqui: vêm do stateRef, no useFrame.
+ */
+function samePlayerProps(a: PlayerCharacterProps, b: PlayerCharacterProps): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof PlayerCharacterProps)[]);
+  for (const k of keys) {
+    const x = a[k];
+    const y = b[k];
+    if (x === y) continue;
+    // objectos pequenos de dados (crew, leader, civilian): iguais se tiverem os mesmos valores
+    if (k !== "stateRef" && k !== "initialState" && x && y && typeof x === "object" && typeof y === "object") {
+      if (JSON.stringify(x) === JSON.stringify(y)) continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+export const PlayerCharacter = memo(PlayerCharacterView, samePlayerProps);
 
 /**
  * Personagem low-poly estilo Quaternius com animações idle, walk e punch,
  * e cor da roupa definida pela equipa.
  */
-export function PlayerCharacter({
+function PlayerCharacterView({
   stateRef,
   initialState,
   weapon,
@@ -126,9 +188,11 @@ export function PlayerCharacter({
   leader,
   streak = 0,
   police = false,
+  policeTier = 0,
   wanted = false,
   held = false,
   hideBody = false,
+  crew = null,
 }: PlayerCharacterProps) {
   const rootRef = useRef<THREE.Group>(null);
   const avatarYawRef = useRef<THREE.Group>(null);
@@ -148,8 +212,8 @@ export function PlayerCharacter({
   const teamColors = TEAM_META[initialState.team] ?? TEAM_META.blue;
   const shirt = color ?? teamColors.primaryColor;
   const look = useMemo(
-    () => lookFor(initialState.name, shirt, initialState.look, police),
-    [initialState.name, shirt, initialState.look, police],
+    () => lookFor(initialState.name, shirt, initialState.look, police, policeTier || 1),
+    [initialState.name, shirt, initialState.look, police, policeTier],
   );
 
   useFrame((_, delta) => {
@@ -362,7 +426,7 @@ export function PlayerCharacter({
         )}
         {!civilian && <Text
           fontSize={leader ? 0.22 : 0.28}
-          color={initialState.isLocal ? "#FFD100" : "#F8FAFC"}
+          color={initialState.isLocal ? "#FFD100" : policeTier === 3 ? "#A3E635" : policeTier === 2 ? "#FCA5A5" : "#F8FAFC"}
           outlineWidth={0.04}
           outlineColor="#071933"
           anchorX="center"
@@ -370,6 +434,20 @@ export function PlayerCharacter({
         >
           {initialState.name}
         </Text>}
+        {!civilian && crew && (
+          <Text
+            position={[0, -0.24, 0]}
+            fontSize={0.17}
+            fontWeight={800}
+            color={crew.color}
+            outlineWidth={0.03}
+            outlineColor="#071933"
+            anchorX="center"
+            anchorY="middle"
+          >
+            {crew.name.toUpperCase()}
+          </Text>
+        )}
       </Billboard>
 
       {/* Boneco 3D (Quaternius); enquanto carrega, o boneco de caixas */}

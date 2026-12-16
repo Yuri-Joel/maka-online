@@ -10,15 +10,63 @@
 import { z } from "zod";
 import { TEAMS, type Team } from "./constants";
 
-export const GAME_MODES = ["team", "ffa", "squads"] as const;
+export const GAME_MODES = ["team", "ffa", "squads", "crews"] as const;
 export type GameMode = (typeof GAME_MODES)[number];
-export const DEFAULT_MODE: GameMode = "team";
+/** Sem equipas azul/vermelha à escolha: o padrão é todos contra todos, com os grupos (crews.ts) do mesmo lado. */
+export const DEFAULT_MODE: GameMode = "ffa";
+/** Modos que o web oferece (o "team" azul/vermelho ficou só no servidor, para salas antigas e testes). */
+export const PLAYABLE_MODES = ["crews", "ffa", "squads"] as const satisfies readonly GameMode[];
 
 export const MODE_LABEL: Record<GameMode, string> = {
   team: "Equipa contra equipa",
   ffa: "Todos contra todos",
   squads: "1 contra 1 com esquadrões",
+  crews: "Grupo contra grupo",
 };
+
+/** Lutam todos contra todos (os do mesmo grupo do mesmo lado)? (ffa e grupo contra grupo) */
+export function isFreeForAll(mode: GameMode): boolean {
+  return mode === "ffa" || mode === "crews";
+}
+
+// ---------------------------------------------------------------- grupo contra grupo (modo amigos)
+
+/**
+ * Grupo contra grupo: só entra quem tem um grupo activo. A partida começa quando houver pelo menos
+ * CREWS_MIN_CREWS grupos com CREWS_MIN_PER_CREW jogadores cada (os grupos podem ser desiguais: 3 contra 2, 4 contra 2 contra 3…);
+ * a partir daí há CREWS_START_COUNTDOWN_MS para entrar mais gente. Ganha o grupo com mais KOs (ou o último de pé).
+ */
+export const CREWS_MIN_PER_CREW = 2;
+export const CREWS_MIN_CREWS = 2;
+export const CREWS_MAX_PLAYERS = 12;
+export const CREWS_START_COUNTDOWN_MS = 15_000;
+/** O servidor recusa a entrada sem grupo com esta mensagem (o web mostra o ecrã "escolhe um grupo"). */
+export const CREW_REQUIRED_ERROR = "crew_required";
+
+export interface CrewsLobbyStatus {
+  /** grupos presentes, do maior para o menor */
+  crews: Array<{ crewId: string; name: string; count: number }>;
+  /** grupos que já têm o mínimo */
+  readyCrews: number;
+  ready: boolean;
+}
+
+export function crewsLobbyStatus(
+  players: Iterable<{ crewId: string; crewName: string }>,
+  minPerCrew = CREWS_MIN_PER_CREW,
+  minCrews = CREWS_MIN_CREWS,
+): CrewsLobbyStatus {
+  const map = new Map<string, { crewId: string; name: string; count: number }>();
+  for (const p of players) {
+    if (!p.crewId) continue;
+    const c = map.get(p.crewId) ?? { crewId: p.crewId, name: p.crewName, count: 0 };
+    c.count++;
+    map.set(p.crewId, c);
+  }
+  const crews = [...map.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const readyCrews = crews.filter((c) => c.count >= minPerCrew).length;
+  return { crews, readyCrews, ready: readyCrews >= minCrews };
+}
 
 // ---------------------------------------------------------------- equipa contra equipa
 
@@ -124,11 +172,15 @@ export interface ScoreLine {
   bot: boolean;
   /** XP ganho nesta partida (0 nos bots) */
   xp: number;
+  /** grupo (id e nome) ou vazio */
+  crewId?: string;
+  crew?: string;
 }
 
 export type MatchResult =
   | { winner: Team | "draw" }
-  | { winner: "player"; winnerId: string };
+  | { winner: "player"; winnerId: string }
+  | { winner: "crew"; winnerCrewId: string; winnerCrew: string };
 
 /** Por equipa: soma dos KOs; empate desfeito por menos KOs sofridos. */
 export function teamResult(scores: readonly ScoreLine[]): MatchResult {
@@ -140,15 +192,40 @@ export function teamResult(scores: readonly ScoreLine[]): MatchResult {
   return { winner: "draw" };
 }
 
-/** Todos contra todos: quem fez mais KOs; empate desfeito por menos KOs sofridos; senão empate. */
+/**
+ * Todos contra todos: cada grupo conta como um lado (KOs somados) e quem joga sozinho é um lado só seu.
+ * Ganha o lado com mais KOs; empate desfeito por menos KOs sofridos; senão empate.
+ */
 export function ffaResult(scores: readonly ScoreLine[]): MatchResult {
-  const sorted = [...scores].sort((a, b) => b.kos - a.kos || a.downs - b.downs);
+  const sides = new Map<string, { kos: number; downs: number; first: ScoreLine }>();
+  for (const s of scores) {
+    const key = s.crewId ? `c:${s.crewId}` : `p:${s.id}`;
+    const side = sides.get(key);
+    if (side) {
+      side.kos += s.kos;
+      side.downs += s.downs;
+    } else sides.set(key, { kos: s.kos, downs: s.downs, first: s });
+  }
+  const sorted = [...sides.values()].sort((a, b) => b.kos - a.kos || a.downs - b.downs);
   const [first, second] = sorted;
   if (!first) return { winner: "draw" };
   if (second && second.kos === first.kos && second.downs === first.downs) return { winner: "draw" };
-  return { winner: "player", winnerId: first.id };
+  const f = first.first;
+  return f.crewId ? { winner: "crew", winnerCrewId: f.crewId, winnerCrew: f.crew ?? "" } : { winner: "player", winnerId: f.id };
+}
+
+/** Esta linha ganhou? (o jogador vencedor, alguém do grupo vencedor, ou alguém da equipa vencedora) */
+export function wonMatch(result: MatchResult, line: Pick<ScoreLine, "id" | "team" | "crewId">): boolean {
+  if (result.winner === "player") return result.winnerId === line.id;
+  if (result.winner === "crew") return !!line.crewId && result.winnerCrewId === line.crewId;
+  return result.winner === line.team;
+}
+
+/** Lado de um lutador em todos contra todos: o grupo, ou ele próprio. */
+export function ffaSide(p: { id: string; crewId?: string }): string {
+  return p.crewId ? `c:${p.crewId}` : `p:${p.id}`;
 }
 
 export function matchResult(mode: GameMode, scores: readonly ScoreLine[]): MatchResult {
-  return mode === "ffa" ? ffaResult(scores) : teamResult(scores);
+  return isFreeForAll(mode) ? ffaResult(scores) : teamResult(scores);
 }

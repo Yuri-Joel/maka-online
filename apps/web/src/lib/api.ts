@@ -14,6 +14,13 @@ import {
   type RankingQuery,
   type RankingResponse,
   type MapId,
+  CrewDetailResponseSchema,
+  CrewSearchResponseSchema,
+  MyCrewsResponseSchema,
+  type CrewCard,
+  type CrewDetailResponse,
+  type FeedbackBody,
+  type MyCrewsResponse,
 } from "@maka/shared";
 
 import { reconnectRealtime } from "@/lib/realtime";
@@ -145,3 +152,49 @@ export const friendActions = {
   invite: (playerId: string, roomCode: string, mapId?: MapId) =>
     action("/invites", "POST", { playerId, roomCode, ...(mapId ? { mapId } : {}) }),
 };
+
+// ---------------------------------------------------------------- grupos
+
+export type CrewResult = { ok: true; data: MyCrewsResponse } | { ok: false; error: string };
+
+async function crewCall(path: string, method: "GET" | "POST" | "PUT" | "DELETE", body?: object): Promise<CrewResult> {
+  const res = await call(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+  if (res.ok) return { ok: true, data: MyCrewsResponseSchema.parse(await res.json()) };
+  const err = (await res.json().catch(() => ({}))) as { error?: string };
+  return { ok: false, error: err.error ?? `http_${res.status}` };
+}
+
+export const crewApi = {
+  mine: () => crewCall("/crews", "GET"),
+  create: (name: string) => crewCall("/crews", "POST", { name }),
+  join: (id: string) => crewCall(`/crews/${encodeURIComponent(id)}/join`, "POST"),
+  leave: (id: string) => crewCall(`/crews/${encodeURIComponent(id)}/leave`, "POST"),
+  remove: (id: string) => crewCall(`/crews/${encodeURIComponent(id)}`, "DELETE"),
+  setActive: (crewId: string | null) => crewCall("/me/crew", "PUT", { crewId }),
+  /** convidar um amigo para o grupo: chega-lhe um aviso com "Entrar no grupo" */
+  async invite(crewId: string, playerId: string): Promise<"ok" | "already_member" | "not_friends" | "too_soon" | "error"> {
+    const res = await call(`/crews/${encodeURIComponent(crewId)}/invite`, { method: "POST", body: JSON.stringify({ playerId }) });
+    if (res.ok) return "ok";
+    if (res.status === 429) return "too_soon";
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    return err.error === "already_member" || err.error === "not_friends" ? err.error : "error";
+  },
+  async search(q: string): Promise<CrewCard[]> {
+    const res = await call(`/crews/search?q=${encodeURIComponent(q)}`);
+    if (!res.ok) throw new Error(`crews/search falhou (${res.status})`);
+    return CrewSearchResponseSchema.parse(await res.json()).crews;
+  },
+  async detail(id: string): Promise<CrewDetailResponse> {
+    const res = await call(`/crews/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error(`crews/${id} falhou (${res.status})`);
+    return CrewDetailResponseSchema.parse(await res.json());
+  },
+};
+
+// ---------------------------------------------------------------- avaliação
+
+export async function sendFeedback(body: FeedbackBody): Promise<"ok" | "too_soon" | "error"> {
+  const res = await call("/feedback", { method: "POST", body: JSON.stringify(body) });
+  if (res.ok) return "ok";
+  return res.status === 429 ? "too_soon" : "error";
+}

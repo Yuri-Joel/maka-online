@@ -62,18 +62,29 @@ describe("objectos espalhados pelo bairro", () => {
   });
 });
 
-describe("partidas com armas de fogo", () => {
-  it("a cada 5 partidas; a pistola em cima do candongueiro parado e a AK no meio da praça, ao alcance de E", async () => {
-    const { isFirearmsMatch, ITEM_PICKUP_RANGE, PLAYER_RADIUS, koXp, XP_KO_MIN, nextSpread, recoverSpread, shotShieldCost } = await import("../src");
-    expect([1, 2, 3, 4, 5, 6, 10].map((n) => isFirearmsMatch(n))).toEqual([false, false, false, false, true, false, true]);
-    const spots = BAIRRO_MAP.firearmSpots!;
-    const van = BAIRRO_MAP.obstacles.find((o) => o.id === "parked-candongueiro")!;
-    expect(van.kind).toBe("candongueiro");
-    expect(spots.pistola).toEqual({ x: van.x, z: van.z });
-    // encostado ao lado do carro chega-se à pistola
-    expect(van.width / 2 + PLAYER_RADIUS).toBeLessThan(ITEM_PICKUP_RANGE);
-    expect(insideObstacle(spots.ak, BAIRRO_MAP.obstacles, 0.35)).toBe(false);
-    expect(onRoad(spots.pistola, BAIRRO_MAP.lanes)).toBe(false);
+describe("armas de fogo em todas as partidas", () => {
+  it("vagas aos 20 s e aos 2:30; em cada uma uma 38 e uma AK fora das paredes e da estrada, longe uma da outra", async () => {
+    const { FIREARM_MIN_GAP, FIREARM_WAVE_KINDS, firearmSpots, firearmWavesDue, ITEMS, HP_PER_LIFE, koXp, XP_KO_MIN, nextSpread, recoverSpread, shotShieldCost, MAPS, MAP_IDS } =
+      await import("../src");
+    expect([0, 19_999, 20_000, 149_999, 150_000, 300_000].map((t) => firearmWavesDue(t))).toEqual([0, 0, 1, 1, 2, 2]);
+    // a 38 tira uma vida em 3 tiros; a AK em 5
+    expect(3 * ITEMS.pistola.gun!.damage).toBeGreaterThanOrEqual(HP_PER_LIFE);
+    expect(2 * ITEMS.pistola.gun!.damage).toBeLessThan(HP_PER_LIFE);
+    expect(Math.ceil(HP_PER_LIFE / ITEMS.ak.gun!.damage)).toBe(5);
+    for (const id of MAP_IDS) {
+      const map = MAPS[id];
+      let seed = 7;
+      const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+      for (let k = 0; k < 10; k++) {
+        const spots = firearmSpots(map, FIREARM_WAVE_KINDS, [], [], rand);
+        expect(spots.map((s) => s.kind), id).toEqual(["pistola", "ak"]);
+        for (const s of spots) {
+          expect(insideObstacle(s, map.obstacles, 0.35), id).toBe(false);
+          expect(onRoad(s, map.lanes), id).toBe(false);
+        }
+        expect(Math.hypot(spots[0]!.x - spots[1]!.x, spots[0]!.z - spots[1]!.z), id).toBeGreaterThanOrEqual(FIREARM_MIN_GAP);
+      }
+    }
     // KO a tiro dá o mínimo de XP; a AK abre a dispersão e volta a fechar
     expect(koXp("ak")).toBe(XP_KO_MIN);
     let s = 0;

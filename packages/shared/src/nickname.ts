@@ -63,6 +63,12 @@ export function nicknameProblem(raw: string): NicknameProblem | null {
   if ([...name].length < NICKNAME_MIN) return "short";
   if ([...name].length > NICKNAME_MAX) return "long";
   if (!NICKNAME_RE.test(name)) return "chars";
+  return badWordsProblem(name);
+}
+
+/** Só o filtro (palavrões e nomes reservados), sem as regras do tamanho: também serve aos nomes dos grupos. */
+export function badWordsProblem(raw: string): "profanity" | "reserved" | null {
+  const name = raw.trim();
   const all = squash(name);
   if (RESERVED.includes(all)) return "reserved";
   if (ANYWHERE.some((w) => all.includes(w))) return "profanity";

@@ -22,7 +22,7 @@ interface MiniMapProps {
   policeStore: EntityStore<PoliceState>;
   vehicleStore: EntityStore<VehicleState>;
   npcStore: EntityStore<NpcState>;
-  weaponDropsRef: React.RefObject<readonly { x: number; z: number }[]>;
+  weaponDropsRef: React.RefObject<readonly { x: number; z: number; kind?: string }[]>;
   cameraMode: CameraViewMode;
   myTeam: Team;
   visible: boolean;
@@ -152,7 +152,22 @@ export function MiniMap({
       // Armas no chão
       ctx.fillStyle = "#FFD100";
       for (const drop of weaponDropsRef.current) {
+        if (drop.kind === "pistola" || drop.kind === "ak") continue;
         ctx.fillRect(tx(drop.x) - 1.5, tz(drop.z) - 1.5, 3, 3);
+      }
+      // armas de fogo: ponto grande a piscar (38 vermelho, AK laranja)
+      const blink = 0.55 + 0.45 * Math.sin(performance.now() / 160);
+      for (const drop of weaponDropsRef.current) {
+        if (drop.kind !== "pistola" && drop.kind !== "ak") continue;
+        ctx.globalAlpha = blink;
+        ctx.fillStyle = drop.kind === "ak" ? "#ff8a00" : "#ff3b30";
+        ctx.beginPath();
+        ctx.arc(tx(drop.x), tz(drop.z), 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1;
+        ctx.stroke();
       }
 
       // Trânsito / carro da polícia

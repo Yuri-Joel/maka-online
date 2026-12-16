@@ -2,6 +2,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { AvatarConfigSchema, levelFromXp } from "@maka/shared";
 import { PrismaClient } from "./generated/prisma/client";
 import type { FriendRepo } from "./friends";
+import { CREW_TAKEN, type CrewRepo, type CrewRow } from "./crews";
 import type { RankingFilter, StatsRepo } from "./rankings";
 import { NICKNAME_TAKEN, type PlayerRecord, type PlayerRepo } from "./players";
 
@@ -204,6 +205,72 @@ export function prismaStatsRepo(prisma: PrismaClient): StatsRepo {
         having: sumAbove(f.by, value),
       });
       return { ...entry(p, value), rank: above.length + 1 };
+    },
+  };
+}
+
+export function prismaCrewRepo(prisma: PrismaClient): CrewRepo {
+  const crewSelect = {
+    id: true,
+    name: true,
+    ownerId: true,
+    owner: { select: { nickname: true } },
+    _count: { select: { members: true } },
+  } as const;
+  type CrewSel = { id: string; name: string; ownerId: string; owner: { nickname: string }; _count: { members: number } };
+  const row = (c: CrewSel): CrewRow => ({ id: c.id, name: c.name, ownerId: c.ownerId, ownerName: c.owner.nickname, members: c._count.members });
+  return {
+    create: async (ownerId, name, key) => {
+      try {
+        const c = await prisma.crew.create({
+          data: { name, nameKey: key, ownerId, members: { create: { playerId: ownerId } } },
+          select: crewSelect,
+        });
+        return row(c);
+      } catch (e) {
+        if (isUniqueViolation(e)) return CREW_TAKEN;
+        throw e;
+      }
+    },
+    byId: async (id) => {
+      const c = await prisma.crew.findUnique({ where: { id }, select: crewSelect });
+      return c ? row(c) : null;
+    },
+    ofPlayer: async (playerId) => {
+      const rows = await prisma.crew.findMany({ where: { members: { some: { playerId } } }, select: crewSelect, orderBy: { createdAt: "asc" } });
+      return rows.map(row).sort((a, b) => Number(b.ownerId === playerId) - Number(a.ownerId === playerId));
+    },
+    search: async (key, limit) =>
+      (await prisma.crew.findMany({ where: { nameKey: { contains: key } }, orderBy: { nameKey: "asc" }, take: limit, select: crewSelect })).map(row),
+    members: async (crewId) =>
+      (
+        await prisma.crewMember.findMany({
+          where: { crewId },
+          orderBy: { joinedAt: "asc" },
+          select: { player: { select: { id: true, nickname: true } } },
+        })
+      ).map((m) => m.player),
+    isMember: async (crewId, playerId) => (await prisma.crewMember.count({ where: { crewId, playerId } })) > 0,
+    addMember: async (crewId, playerId) => {
+      await prisma.crewMember.upsert({
+        where: { crewId_playerId: { crewId, playerId } },
+        create: { crewId, playerId },
+        update: {},
+      });
+    },
+    removeMember: async (crewId, playerId) => {
+      await prisma.$transaction([
+        prisma.crewMember.deleteMany({ where: { crewId, playerId } }),
+        prisma.player.updateMany({ where: { id: playerId, activeCrewId: crewId }, data: { activeCrewId: null } }),
+      ]);
+    },
+    remove: async (crewId) => {
+      // activeCrewId passa a null sozinho (ON DELETE SET NULL) e os membros vão com o grupo (CASCADE)
+      await prisma.crew.deleteMany({ where: { id: crewId } });
+    },
+    activeOf: async (playerId) => (await prisma.player.findUnique({ where: { id: playerId }, select: { activeCrewId: true } }))?.activeCrewId ?? null,
+    setActive: async (playerId, crewId) => {
+      await prisma.player.updateMany({ where: { id: playerId }, data: { activeCrewId: crewId } });
     },
   };
 }

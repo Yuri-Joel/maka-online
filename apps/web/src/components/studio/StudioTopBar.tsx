@@ -15,16 +15,18 @@ import {
 } from "@/components/icons/MakaIcons";
 import { TEAM_META } from "@/lib/playerSession";
 
-export type StudioNavId = "jogar" | "avatares" | "balneario" | "salas" | "amigos" | "rankings" | "perfil";
+export type StudioNavId = "jogar" | "avatares" | "balneario" | "salas" | "grupos" | "amigos" | "rankings" | "perfil" | "ajuda";
 
 const NAV_ITEMS: readonly { id: StudioNavId; label: string; href: string }[] = [
   { id: "jogar", label: "JOGAR", href: "/" },
   { id: "avatares", label: "AVATARES", href: "/avatares" },
   { id: "balneario", label: "BALNEÁRIO", href: "/balneario" },
   { id: "salas", label: "SALAS", href: "/salas" },
+  { id: "grupos", label: "GRUPOS", href: "/grupos" },
   { id: "amigos", label: "AMIGOS", href: "/amigos" },
   { id: "rankings", label: "RANKINGS", href: "/rankings" },
   { id: "perfil", label: "PERFIL", href: "/perfil" },
+  { id: "ajuda", label: "AJUDA", href: "/ajuda" },
 ];
 
 interface StudioTopBarProps {

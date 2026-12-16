@@ -1,6 +1,7 @@
 /** Versões em memória dos repositórios, para os testes da api. */
 import { levelFromXp, type FriendshipRow } from "@maka/shared";
 import type { FriendRepo } from "../src/friends";
+import { CREW_TAKEN, type CrewRepo, type CrewRow } from "../src/crews";
 import type { RankingFilter, StatsRepo } from "../src/rankings";
 import { NICKNAME_TAKEN, type PlayerRecord, type PlayerRepo } from "../src/players";
 
@@ -125,6 +126,63 @@ export function memoryStats(players: ReturnType<typeof memoryRepo>, now: () => D
       const v = t.get(id);
       if (!v) return null;
       return { ...entry(id, v), rank: [...t.values()].filter((x) => x > v).length + 1 };
+    },
+  };
+}
+
+export function memoryCrews(players: ReturnType<typeof memoryRepo>): CrewRepo {
+  const crews = new Map<string, { id: string; name: string; key: string; ownerId: string; createdAt: number }>();
+  const members = new Map<string, Set<string>>();
+  const active = new Map<string, string | null>();
+  let n = 0;
+  const row = (id: string): CrewRow | null => {
+    const c = crews.get(id);
+    if (!c) return null;
+    return { id, name: c.name, ownerId: c.ownerId, ownerName: players.rows.get(c.ownerId)?.nickname ?? "?", members: members.get(id)?.size ?? 0 };
+  };
+  return {
+    async create(ownerId, name, key) {
+      if ([...crews.values()].some((c) => c.key === key)) return CREW_TAKEN;
+      const id = `c${++n}`;
+      crews.set(id, { id, name, key, ownerId, createdAt: n });
+      members.set(id, new Set([ownerId]));
+      return row(id)!;
+    },
+    async byId(id) {
+      return row(id);
+    },
+    async ofPlayer(playerId) {
+      return [...crews.values()]
+        .filter((c) => members.get(c.id)?.has(playerId))
+        .map((c) => row(c.id)!)
+        .sort((a, b) => Number(b.ownerId === playerId) - Number(a.ownerId === playerId));
+    },
+    async search(key, limit) {
+      return [...crews.values()].filter((c) => c.key.includes(key)).slice(0, limit).map((c) => row(c.id)!);
+    },
+    async members(crewId) {
+      return [...(members.get(crewId) ?? [])].map((id) => ({ id, nickname: players.rows.get(id)?.nickname ?? "?" }));
+    },
+    async isMember(crewId, playerId) {
+      return !!members.get(crewId)?.has(playerId);
+    },
+    async addMember(crewId, playerId) {
+      members.get(crewId)?.add(playerId);
+    },
+    async removeMember(crewId, playerId) {
+      members.get(crewId)?.delete(playerId);
+      if (active.get(playerId) === crewId) active.set(playerId, null);
+    },
+    async remove(crewId) {
+      crews.delete(crewId);
+      members.delete(crewId);
+      for (const [p, c] of active) if (c === crewId) active.set(p, null);
+    },
+    async activeOf(playerId) {
+      return active.get(playerId) ?? null;
+    },
+    async setActive(playerId, crewId) {
+      active.set(playerId, crewId);
     },
   };
 }

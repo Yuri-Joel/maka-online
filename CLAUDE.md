@@ -69,18 +69,25 @@ O pacote exporta TypeScript directamente (sem build). O web tem de o ter em `tra
     diferentes, ≥ 8 m entre iguais, nunca na estrada; voltam 25 s depois num ponto ao acaso a > 6 m dos jogadores,
     `itemRespawnSpot`) e objectos soltos (`arsenal.ts`, `dropLoose`, somem ao fim de 45 s).
   - Fogo amigo: desligado; opção `friendlyFire` de quem cria a sala.
-- **Armas de fogo** (`firearms.ts`, `ITEMS.pistola/ak.gun`): só na partida especial (a cada 5 do mesmo grupo: o número
-  passa ao `nextRoomCode`; salas públicas contam no processo; `state.firearms`; em dev `?armas=1` → opção `firearms`).
-  Aviso no início; ao fim de 1 min aparecem a pistola em cima do candongueiro parado e a AK no meio da praça
-  (`MapDef.firearmSpots`, ids `fa-pistola`/`fa-ak`, não voltam). Balas = `weaponUses` (12 / 30), sem recarregar; vazia
-  atira-se (dano do pau). Pistola 20 de dano, 0,4 s, 15 m; AK 12, 8/s com J premido (`input.fire`), 18 m, dispersão a abrir.
+- **Armas de fogo** (`firearms.ts`, `ITEMS.pistola/ak.gun`): em TODAS as partidas (a SIC e os militares também as usam). Vagas `FIREARM_WAVES_MS` (20 s e 2:30):
+  em cada uma, uma 38 (id interno `pistola`, label "38") e uma AK em sítios ao acaso (`firearmSpots`, regras dos objectos,
+  ≥ `FIREARM_MIN_GAP` = 15 m entre si; ids `fa-<tipo>-<vaga>`, não voltam). `StreetRoom.firearms.waves` encurta nos testes.
+  Balas = `weaponUses` (12 / 30), sem recarregar; vazia atira-se (dano do pau). 38: 34 de dano (3 tiros = 1 vida), 0,45 s, 15 m;
+  AK: 20 (5 tiros), 8/s com J/clique premido (`input.fire`), 18 m, dispersão a abrir. Modelos low-poly feitos à mão
+  (`Revolver38`/`Ak47` em `WeaponProp.tsx`), com feixe de luz no chão e ponto a piscar no mini-mapa.
   Hitscan no servidor (`guns.ts`, ajuda de mira + compensação até 100 ms); escudos param 1 (bidão) / 4 (tábua) tiros.
-  `MSG.shot` (`ShotMessageSchema`) → rasto, clarão e "POW" (`GunFx.tsx`). +3 MAKA por tiro. A polícia nunca dispara.
+  `MSG.shot` (`ShotMessageSchema`) → rasto, clarão e "POW" (`GunFx.tsx`). +3 MAKA por tiro (os da polícia não contam).
+- Sequência (aura aos 3 KOs, mais forte aos 5): conta também figurantes e polícia derrubados (não contam no placar).
 - MAKA (`state.heat`, 0–100): +12 por golpe que acerta (a polícia a bater não conta), desce 2/s. Aos 100% chega a polícia (ver abaixo).
 - Nascer (`spawn.ts`, `chooseSpawn`; no servidor `spawnFor`): grelha de 2,5 m sem estrada (4 m das faixas) nem paredes;
   nenhum inimigo à vista a menos de 10 m; equipas e esquadrões na sua metade (vermelhos a oeste, azuis a este);
   todos contra todos o ponto mais longe de toda a gente. Bots de esquadrão nascem ao pé do líder.
-- Equipas: a pedida só é respeitada se não ficar com mais jogadores do que a outra.
+- Equipas: a pedida só é respeitada se não ficar com mais jogadores do que a outra. O web já não oferece o modo `team`
+  (`PLAYABLE_MODES` = ffa, squads; `mode=team` em links antigos vira ffa); o servidor continua a suportá-lo.
+- **Grupos** (`crews.ts` no shared, `apps/api/src/crews.ts`, página `/grupos`): cada jogador cria até `CREW_MAX_OWNED` (2) e
+  está em até `CREW_MAX_JOINED` (5); joga pelo grupo activo (`Player.activeCrewId`, claim `crew` no bilhete →
+  `Player.crewId/crewName` na sala). Em ffa, `allies` = mesmo `crewId`; `ffaResult` soma os KOs por lado (grupo ou jogador
+  sozinho) e pode dar `winner: "crew"` (`winnerCrewId`, `winnerCrew`; `wonMatch`). Cor por grupo: `crewColor`.
 - **Mapas** em `packages/shared/src/maps/` (`MAPS`, `MAP_REGISTRY`, `MapDef`): `bairro` (o padrão, 96 × 72 m, gerado com
   semente fixa: casas, becos, lama, praça, avenida e estrada com carros), `ilha` (`ilha.ts`, `ILHA_LAYOUT`: praia, barracas,
   chatas, asfalto com carros; água rasa a 60%, o mar fundo é o limite) e `golf2` (`golf2.ts`, `GOLF2_LAYOUT`: campo de
@@ -146,14 +153,23 @@ Os identificadores estão em inglês: soco = `punch`, direcção = `dir`, anima�
 O texto que o jogador vê fica em português (no `apps/web`).
 
 ## Modos de jogo (`packages/shared/src/modes.ts`)
-- `mode` na entrada: `team` (o padrão), `ffa` (todos contra todos, até 12), `squads` (1 contra 1, cada um com 2 a 5 bots).
+- `mode` na entrada: `ffa` (o padrão, todos contra todos, até 12), `crews` (grupo contra grupo, "modo amigos"),
+  `squads` (1 contra 1, cada um com 2 a 5 bots), `team` (azul/vermelho, só no servidor). `isFreeForAll(mode)` = ffa ou crews
+  (`world.ffa`: aliados = mesmo `crewId`).
+- **Grupo contra grupo** (`crews`): sem grupo activo o `onJoin` recusa com `CREW_REQUIRED_ERROR` (o web mostra `CrewRequired`).
+  Fica em `waiting` até `crewsLobbyStatus` dar ≥ `CREWS_MIN_CREWS` (2) grupos com ≥ `CREWS_MIN_PER_CREW` (2) cada (desiguais
+  servem); depois `CREWS_START_COUNTDOWN_MS` (15 s, `StreetRoom.timing.crewsStartMs`) e começa; cada grupo nasce junto.
+  Chat "equipa" = o grupo. Web: `CrewsLobbyBanner`, "Grupo contra Grupo" no lobby (`/jogo?mode=crews`).
+- Esquadrões: o líder bot (`bot:chefe:<equipa>`) não fecha a sala: quem chega depois com o código fica com o lugar dele.
   Opções de quem cria: `teamSize` (3 a 6), `squadSize`, `difficulty` (`facil|normal|dificil`), `public`, `band`.
   `filterBy(["roomCode","mode","public","band"])`. No web: `/jogo?room=X&mode=squads&size=3&diff=normal`; "JOGAR AGORA" = `/jogo?quick=1`
   (`join` com `{public:true, mode:"ffa", band: levelBand(nível)}`, depois sem banda, senão cria).
   Sozinho na sala pública durante `QUICK_FILL_AFTER_MS` (10 s): entram `QUICK_FILL_BOTS` (3) bots com 3 vidas, uma só vez por
   sala (`StreetRoom.quickFill`, aviso `bots_joined`). Bots são Players do estado, nunca clientes.
   No web, o código que liga à sala (`roomCode`) fica fixo; o que chega do servidor vai para `shownCode` (só para mostrar).
-  Pô-lo na dependência da ligação fazia sair e voltar a entrar em ciclo quando se estava sozinho.
+  Pô-lo na dependência da ligação fazia sair e voltar a entrar em ciclo quando se estava sozinho. O mesmo para o
+  mapa pedido (`askedMap`, fixo) e para o endereço: o jogo escreve a sala com `replaceGameUrl` (`lib/gameUrl.ts`) e o
+  `JogoLoader` só recomeça o jogo numa navegação a sério, nunca por esse endereço (senão: ciclo de salas novas).
 - O único 4001 é a mesma conta a entrar outra vez (`evict`); fica registado no terminal com a conta e as duas sessões.
 - Equipas e esquadrões começam em `phase: "waiting"` (`countdownMs`; à espera só se anda). Equipas: ao fim de 60 s, com menos de
   `TEAM_MIN_PLAYERS` por lado, passa a `ffa` e manda `MSG.notice` `mode_switched`. Esquadrões: começa com 2 humanos; ao fim de 30 s
@@ -177,6 +193,8 @@ O texto que o jogador vê fica em português (no `apps/web`).
 - api (`src/rankings.ts`): `GET /rankings?period=week|all&by=kos|xp&province=` (50 primeiros + `me`; empates com o mesmo lugar),
   `PUT /me/province { province }` (`PROVINCES`, as 21 de 2024). Semana: `weekStart`, segunda 00:00 de Luanda.
   Geral = colunas `Player.xp/kos/wins`; semana = soma de `MatchStat`.
+- Avaliação: `FeedbackModal` depois de `FEEDBACK_AFTER_MATCHES` (2) partidas (contagem em localStorage) → `POST /feedback`
+  → email pelo Resend (`RESEND_API_KEY`, `FEEDBACK_EMAIL_TO`, `FEEDBACK_EMAIL_FROM` no `.env` da api; sem chave só regista).
 - Web: `/rankings`, província e bónus em `/lutador`, aura (`StreakAura` no `PlayerCharacter`), "SEQUÊNCIA N · +X% DANO"
   no `MatchStatus`, coluna XP no fim da partida.
 
@@ -186,10 +204,21 @@ O texto que o jogador vê fica em português (no `apps/web`).
 - Os agentes são `Player` com `police = true` (e `bot = true`), 100 de vida, 1 vida, cassetete (pau) ou escudo (tábua) com
   `POLICE_ITEM_USES` usos que não caem ao chão. Usam o mesmo motor de golpes; `allies`/`canHurt` põem-nos contra todos.
   IA a 10 Hz (inputs na fila, como os bots). Fora das equipas, pontuações, `teamStanding` e escolha de equipa.
-- Prender: 2 s agarrado (no chão ou com ≤ 30 de vida, a ≤ 1,3 m); o preso fica `out` + `arrested` (o cliente segue outro
+- Prender: 3 s agarrado (`ARREST_MS`; no chão ou com ≤ 20 de vida, a ≤ 1,3 m); o preso fica `out` + `arrested` (o cliente segue outro
   lutador com a câmara). Um golpe no agente solta-o. Agente KO: +25 MAKA, `XP_POLICE_KO` a quem o derrubou, reforço 20 s depois.
   Vão-se embora passados ≥ 30 s com o MAKA < 20. Todos presos: `matchEnded` `reason: "all_arrested"`.
-- `MSG.police` (`PoliceMessageSchema`): start, hold, arrest, ko, reinforce, leave. `state.policeActive`.
+- **Níveis** (`policeTierFor`, pontos de alvoroço: agente KO = 1, cada 10 s com MAKA a 100% = 1): 1 Polícia, 2 SIC
+  (≥ 4 pontos, 1 a cada 15 s nos 100%; 40% com a 38, à paisana), 3 Militares (≥ 8; todos armados, 70% AK; verde tropa). Ao subir chegam
+  `POLICE_ESCALATE_SPAWN` agentes; `Player.policeTier`, `state.policeTier`. Os armados disparam (mesmo motor dos
+  jogadores, `guns.ts`) até o alvo ficar fraco e depois prendem; erro de pontaria ±20°; sem balas passam ao cassetete.
+  Para não ser um massacre: correm a 90% (`POLICE_CHASE_SPEED`, quem foge a sério escapa), no máximo
+  `POLICE_MAX_CHASERS` (2) atrás do mesmo lutador, cassetete a cada 1,25 s, tiros com 60% do dano
+  (`POLICE_GUN_DAMAGE_FACTOR`), 38 a cada 1,8 s e AK em rajadas de 2 a cada 2,4 s.
+  Os tiros da polícia não sobem o MAKA. Tudo volta ao nível 1 quando a polícia se vai.
+- **Resgate**: cada preso fica à guarda do agente que o prendeu (`force.prisoners`); se esse agente for posto KO, os presos
+  voltam ao jogo ao lado dele (`RESCUE_HP`, vidas ≥ 1, 2 s invulnerável). Presos não resgatados ficam até ao fim.
+- `MSG.police` (`PoliceMessageSchema`): start, hold, arrest, ko, reinforce, leave, rescue (`freed`), escalate (`tier`).
+  `state.policeActive`.
 - Web: farda azul com "P" branco, algemas, "PROCURADO", sirene (`playSiren`), clarão nas bordas (`PoliceAlert.tsx`),
   luzes no carro (`Vehicles.tsx`). A polícia do modo demo (sem servidor) continua no `GameClient`.
 
@@ -216,6 +245,8 @@ O texto que o jogador vê fica em português (no `apps/web`).
   `resolveLook(cfg, corDaEquipa)` dá as cores finais. Níveis: `progress.ts` (`levelFromXp`).
 - Rotas: `GET /nicknames/check?name=`, `PUT /me/avatar` `{ avatar }`; `/me` devolve também `xp`, `level`, `avatar`.
   O `POST /auth/ticket` lê o jogador da base de dados e põe `look` no JWT.
+- Personagens prontas: `apps/web/src/lib/avatarCatalog.ts` (`AVATAR_PRESETS`, retratos em `public/avatars/`). O Dario
+  (nível 6) usa o chapéu `chifres` (nível 6; `HatMesh` desenha-os por cima do cabelo); o retrato dele é provisório.
 - Web: `/lutador` (`components/profile/FighterEditor.tsx`) e `/desenvolvedores`.
 
 ## Amigos
@@ -229,6 +260,8 @@ O texto que o jogador vê fica em português (no `apps/web`).
 - Presença em Redis (`REDIS_URL` na api e no game-server): `maka:online:<id>` (TTL 45 s, api) e `maka:match:<id>`
   (código da sala, game-server ao entrar/sair); avisos entre processos no canal `maka:notify`. Sem Redis: memória.
 - `Player.uid` (id da conta) no estado da sala: o fim da partida lista quem jogou com "Adicionar amigo".
+- Convites para grupos: `POST /crews/:id/invite {playerId}` (só membros, só a amigos, 5 s entre convites) → notificação
+  `crew_invite`; no web, "+ Convidar" em `/grupos` (`CrewInvitePanel`) e "Entrar" no aviso (`SocialToasts`).
 - Web: `/amigos`, "Convidar amigos" no lobby e "+ Convidar" ao lado do código da sala no jogo (`InviteSheet`).
 
 ## Autenticação
@@ -263,6 +296,27 @@ para o cookie ir sempre para a api (abrir por localhost ou pelo IP da rede dá o
   Telemóveis (`isTouchDevice`, `pointer: coarse`) e gráficos baixos = `cheapGfx`: resolução máxima 1,25 (baixos 0,9),
   sem luzes pontuais (o fogo dos pneus passa a brilho no chão, `BurningTires lights`), bonecos com Lambert em vez de PBR
   (`Avatar cheap`). As sobrancelhas dos bonecos estão sempre escondidas (não se vêem e custavam uma chamada cada).
+
+## Sons
+- Sintetizados em `apps/web/src/lib/fx.ts` (pancadas, sirene, tiros, buzina) e a multidão `playCrowd("wooo" | "ooh" | "panic")`
+  (KO, pancada grande, tiros por perto).
+- Frases gravadas (`lib/voice.ts`, `playVoice(momento)`): `public/sounds/voz/<momento>-N.mp3` (N = 1..4, seguidos; o que
+  faltar fica em silêncio). Lista dos momentos e o que dizer: `public/sounds/voz/LEIA-ME.md`.
+
+## Ajuda
+- `/ajuda` (`app/ajuda/page.tsx`): todas as regras para o jogador; os números vêm do `@maka/shared`. Ao mudar uma regra
+  que o jogador vê (teclas, modos, armas, polícia, XP), actualizar o texto lá. Link no menu, na home e na legenda do jogo.
+
+## Controlos e PWA
+- Rato: clique esquerdo = soco/disparo (como o J), direito = guarda. Em 1ª/2ª pessoa o clique prende o cursor e o rato roda a
+  câmara; ←/→ também rodam; a câmara é do jogador (`cameraYawRef`) e só se realinha devagar a andar para a frente.
+- Telemóvel (`MobileControls.tsx`): joystick dinâmico na metade esquerda, botões em arco (pointer events, safe-area),
+  arrastar à direita roda a câmara em 1ª/2ª pessoa, botão "Ecrã inteiro".
+- "Instalar app" (`components/pwa/InstallAppButton.tsx`, na home): `beforeinstallprompt` (só em HTTPS/localhost e com o
+  service worker, isto é, em produção; pelo IP da rede em http não aparece) e instruções no iPhone. A PWA não torna o 3D
+  mais rápido: só abre mais depressa e em ecrã inteiro.
+- PWA: `app/manifest.ts` (fullscreen, paisagem), ícones em `public/icons`, `public/sw.js` (só em produção; cache primeiro
+  para modelos e `/_next/static`: mudar `VERSION` no sw.js ao trocar um .glb com o mesmo nome).
 
 ## Modelos 3D
 - Carros: Car Kit do Kenney (CC0) em `apps/web/public/models/vehicles/`. O candongueiro é a `van` com a paleta pintada de azul.

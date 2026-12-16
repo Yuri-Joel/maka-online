@@ -14,7 +14,7 @@ import {
   BOT_DIFFICULTIES,
   BOT_DIFFICULTY_LABEL,
   DEFAULT_MODE,
-  GAME_MODES,
+  PLAYABLE_MODES,
   SQUAD_SIZE_DEFAULT,
   SQUAD_SIZE_MAX,
   SQUAD_SIZE_MIN,
@@ -31,11 +31,12 @@ import { MapPicker } from "@/components/ui/MapPicker";
 import { pickRandomLobbyMap } from "@/lib/mapsRegistry";
 import { generateRoomCode } from "@/lib/playerSession";
 
-const MODE_SHORT: Record<GameMode, string> = { team: "Equipas", ffa: "Todos contra todos", squads: "1 contra 1 + bots" };
+const MODE_SHORT: Record<GameMode, string> = { team: "Equipas", ffa: "Todos contra todos (grupos)", squads: "1 contra 1 + bots", crews: "Grupo contra grupo" };
 const MODE_HELP: Record<GameMode, string> = {
   team: `Vermelho contra azul. Começa ao fim de 60 s; com menos de ${TEAM_MIN_PLAYERS} por equipa, passa a todos contra todos.`,
-  ffa: "Cada um por si, até 12. Ganha quem fizer mais KOs em 5 minutos.",
+  ffa: "Até 12. Quem é do mesmo grupo luta do mesmo lado; o resto é rival. Ganha o lado com mais KOs em 5 minutos.",
   squads: "Dois jogadores, cada um com o seu esquadrão de bots. Teclas 1, 2 e 3 dão ordens. Se o outro não vier em 30 s, entra um líder bot.",
+  crews: "Modo amigos: cada um joga pelo seu grupo (escolhe-o em Grupos). Começa com pelo menos 2 grupos de 2 jogadores; os grupos podem ser desiguais. Ganha o grupo com mais KOs.",
 };
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
@@ -62,7 +63,7 @@ export function LobbyModal({
   const [joinCode, setJoinCode] = useState("");
   const [copied, setCopied] = useState(false);
   const [joinError, setJoinError] = useState("");
-  const [mode, setMode] = useState<GameMode>(DEFAULT_MODE);
+  const [mode, setMode] = useState<GameMode>("ffa");
   const [teamSize, setTeamSize] = useState(TEAM_SIZE_DEFAULT);
   const [squadSize, setSquadSize] = useState(SQUAD_SIZE_DEFAULT);
   const [difficulty, setDifficulty] = useState<BotDifficulty>("normal");
@@ -188,7 +189,7 @@ export function LobbyModal({
               <fieldset className="space-y-2">
                 <legend className="text-xs font-bold uppercase tracking-widest text-text-muted">Modo de jogo</legend>
                 <div className="grid grid-cols-3 gap-2">
-                  {GAME_MODES.map((m) => (
+                  {PLAYABLE_MODES.map((m) => (
                     <button
                       key={m}
                       type="button"

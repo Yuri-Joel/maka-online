@@ -30,7 +30,7 @@ import {
   wearActive,
 } from "@maka/shared";
 import { dropLoose, type Arsenal } from "./arsenal";
-import { aimable, allies, applyDamage, bumpAction, cancelAction, pushMove, type World } from "./sim";
+import { aimable, allies, applyDamage, bumpAction, canHurt, cancelAction, pushMove, type World } from "./sim";
 
 /** Atordoamento mínimo de quem leva com um objecto. */
 const PROJECTILE_HITSTUN_MS = 250;
@@ -99,17 +99,24 @@ export function tickProjectiles(world: World, pj: Projectiles, ars: Arsenal): vo
     owner.dir = dir;
 
     const spec = ITEMS[req.kind].thrown;
+    // encostado a uma parede e a atirar contra ela, o ponto de saída (SPAWN_AHEAD à frente) ficava DENTRO da parede:
+    // o objecto nasce antes dela, e o primeiro passo já bate (e o bidão ressalta para o lado certo)
+    let ahead = SPAWN_AHEAD;
+    for (const o of world.map?.obstacles ?? []) {
+      const h = segmentRectHit(owner.x, owner.z, owner.x + Math.sin(dir) * SPAWN_AHEAD, owner.z + Math.cos(dir) * SPAWN_AHEAD, o, PROJECTILE_RADIUS);
+      if (h) ahead = Math.min(ahead, Math.max(0, SPAWN_AHEAD * h.t - 0.02));
+    }
     const pr: Projectile = {
       id: pj.nextId++,
       item: req.kind,
       ownerId: req.playerId,
       ownerTeam: owner.team,
-      x: owner.x + Math.sin(dir) * SPAWN_AHEAD,
-      z: owner.z + Math.cos(dir) * SPAWN_AHEAD,
+      x: owner.x + Math.sin(dir) * ahead,
+      z: owner.z + Math.cos(dir) * ahead,
       dx: Math.sin(dir),
       dz: Math.cos(dir),
       speed: spec.speed,
-      left: range - SPAWN_AHEAD,
+      left: range - ahead,
       uses: req.uses,
       bounces: spec.bounces,
     };
@@ -163,7 +170,9 @@ function step(world: World, pj: Projectiles, ars: Arsenal, pr: Projectile, posOf
   }
   for (const [id, p] of world.players) {
     if (id === pr.ownerId || p.out) continue;
-    if (!world.ffa && p.team === pr.ownerTeam && !world.friendlyFire) continue;
+    // colegas (mesma equipa, ou mesmo grupo em todos contra todos) não levam, salvo fogo amigo
+    const owner = world.players.get(pr.ownerId);
+    if (owner ? !canHurt(world, owner, p) : !world.ffa && p.team === pr.ownerTeam && !world.friendlyFire) continue;
     const rt = world.runtime.get(id);
     // no chão ou a levantar-se: o objecto passa por cima
     if (!rt || world.nowMs < rt.downUntil || world.nowMs < rt.invulnUntil) continue;
