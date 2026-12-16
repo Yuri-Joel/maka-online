@@ -75,20 +75,32 @@ import {
   type AimCandidate,
   ShotMessageSchema,
   loadedGun,
+  ChatMessageSchema,
+  type ChatChannel,
+  decodeLook,
+  dropActive,
+  emptyInventory,
+  freshUses,
+  pickUp,
+  swapSlots,
 } from "@maka/shared";
 import { Client, type Room } from "@colyseus/sdk";
+import * as THREE from "three";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CameraRig } from "@/components/game/CameraRig";
+import { CAMERA_VIEW_LABEL, CameraRig, type CameraViewMode } from "@/components/game/CameraRig";
 import { DevPerfCollector, DevPerfOverlay, type PerfStats } from "@/components/game/DevPerf";
+import { MiniMap } from "@/components/game/MiniMap";
 import { BAIRRO_SKY, BairroScene } from "@/components/game/bairro/BairroScene";
 import { GOLF2_SKY, Golf2Scene, type BallView } from "@/components/game/maps/Golf2Scene";
 import { ILHA_SKY, IlhaScene } from "@/components/game/maps/IlhaScene";
+import { TALATONA_SKY, TalatonaScene } from "@/components/game/maps/TalatonaScene";
 import { isMapId } from "@/lib/mapsRegistry";
 import { Npcs } from "@/components/game/bairro/Npcs";
 import { Vehicles } from "@/components/game/bairro/Vehicles";
 import { EntityStore } from "@/lib/entityStore";
-import { GameHud, type ConnectionStatus } from "@/components/game/GameHud";
+import { GameChat, type GameFeedEntry } from "@/components/game/GameChat";
+import { GameHud, type ConnectionStatus, type HudRosterEntry } from "@/components/game/GameHud";
 import { MobileControls } from "@/components/game/MobileControls";
 import { MatchOverlay, OutBanner, DemoBanner, type Overlay } from "@/components/game/MatchOverlay";
 import { PoliceSquad } from "@/components/game/PoliceSquad";
@@ -96,9 +108,21 @@ import { WeaponPickups } from "@/components/game/WeaponProp";
 import { DamageNumbers } from "@/components/game/DamageNumbers";
 import { DebugColliders } from "@/components/game/DebugColliders";
 import { ControlsLegend } from "@/components/game/MatchOverlay";
-import { addPow, addShards, addShot, onHit, playGunshot, playItemSound, playSiren } from "@/lib/fx";
+import {
+  addBlood,
+  addPow,
+  addShards,
+  addShot,
+  clearPoliceArrival,
+  onHit,
+  playGunshot,
+  playItemSound,
+  playSiren,
+  registerPoliceArrival,
+  startMoroteThrow,
+} from "@/lib/fx";
 import { projectileStore } from "@/lib/projectiles";
-import { GlassShards, PowBursts, ThrowCharge, ThrownItems } from "@/components/game/ThrowFx";
+import { BloodFx, GlassShards, MoroteSlamRings, PowBursts, ThrowCharge, ThrownItems } from "@/components/game/ThrowFx";
 import { GunFx } from "@/components/game/GunFx";
 import { QualityMonitor, isTouchDevice, maxDpr, storeQuality, storedQuality, type Quality } from "@/components/game/QualityMonitor";
 import {
@@ -107,9 +131,9 @@ import {
 } from "@/components/game/PlayerCharacter";
 import { INTERPOLATION_BUFFER_MS, PendingInputQueue, RemoteInterpolationBuffer } from "@/lib/netcode";
 import { InviteSheet } from "@/components/social/InviteSheet";
-import { MatchStatus } from "@/components/game/MatchStatus";
 import { PoliceAlert } from "@/components/game/PoliceAlert";
 import { ensureGuest, getGameTicket } from "@/lib/api";
+import { findAvatarPreset, getStoredAvatarPresetId, matchAvatarPreset } from "@/lib/avatarCatalog";
 import { colyseusUrl } from "@/lib/serverUrls";
 import { TEAM_META, generateRoomCode, getStoredSession } from "@/lib/playerSession";
 
@@ -237,7 +261,10 @@ export default function GameClient() {
   /** entrada rápida: qualquer sala aberta de todos contra todos (de preferência com jogadores do mesmo nível) */
   const quick = searchParams.get("quick") === "1";
   // código com que se liga (do endereço; vazio na entrada rápida). Fica fixo: é dependência da ligação.
-  const [roomCode] = useState(() => (quick ? "" : (searchParams.get("room") ?? generateRoomCode()).toUpperCase()));
+  const rawRoom = (searchParams.get("room") ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const [roomCode] = useState(() => (quick ? "" : rawRoom || generateRoomCode()));
+  const [joinRoomId] = useState(() => (quick ? "" : (searchParams.get("rid") ?? "").trim()));
+  const [joinedRoomId, setJoinedRoomId] = useState("");
   // código mostrado (convites): na entrada rápida só se sabe depois de entrar. NÃO pode ir para a ligação:
   // mudá-la saía da sala e voltava a entrar; sozinho, a sala fechava, criava-se outra com outro código… em ciclo.
   const [shownCode, setShownCode] = useState(roomCode);
@@ -263,6 +290,7 @@ export default function GameClient() {
   const [playerName, setPlayerName] = useState("Convidado");
   /** aparência escolhida (Player.look), para o boneco local ser refeito quando chega do servidor */
   const [myLook, setMyLook] = useState("");
+  const [storedPortrait, setStoredPortrait] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [mySessionId, setMySessionId] = useState("");
   /** modo, fase e contagem da sala (vêm do estado) */
@@ -281,7 +309,11 @@ export default function GameClient() {
   const [policeAlertAt, setPoliceAlertAt] = useState(0);
   /** fora (sem vidas ou preso): a câmara segue outro lutador */
   const isOutRef = useRef(false);
-  const cameraTargetRef = useRef({ x: 0, z: 0 });
+  const cameraTargetRef = useRef<{ x: number; z: number; dir?: number }>({ x: 0, z: 0, dir: 0 });
+  const [cameraMode, setCameraMode] = useState<CameraViewMode>("iso");
+  const cameraModeRef = useRef<CameraViewMode>("iso");
+  const cameraYawRef = useRef(0);
+  const [showMiniMap, setShowMiniMap] = useState(true);
   const [watching, setWatching] = useState("");
   const [arrested, setArrested] = useState(false);
   const [team, setTeam] = useState<Team>("blue");
@@ -299,7 +331,9 @@ export default function GameClient() {
   const [nearZungId, setNearZungId] = useState<string | null>(null);
   const [hasWater, setHasWater] = useState(false);
   const [inMud, setInMud] = useState(false);
-  const [weaponDrops, setWeaponDrops] = useState<WeaponDrop[]>(() => [...BAIRRO_WEAPON_SPAWNS]);
+  const [weaponDrops, setWeaponDrops] = useState<WeaponDrop[]>(() => [
+    ...(MAPS[wantedMap].weaponSpawns ?? BAIRRO_WEAPON_SPAWNS),
+  ]);
   const [nearWeaponId, setNearWeaponId] = useState<string | null>(null);
   const [equippedWeapon, setEquippedWeapon] = useState<WeaponKind | null>(null);
   /** inventário mostrado no HUD: utilizações da mão, objecto e utilizações do bolso */
@@ -332,6 +366,24 @@ export default function GameClient() {
   const [toast, setToast] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [isOut, setIsOut] = useState(false);
+  const [roster, setRoster] = useState<HudRosterEntry[]>([]);
+  const [chatEntries, setChatEntries] = useState<GameFeedEntry[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const feedSeq = useRef(0);
+  const pushFeed = useCallback(
+    (entry: Omit<GameFeedEntry, "id" | "ts"> & { id?: string; ts?: number }) => {
+      const next: GameFeedEntry = {
+        id: entry.id ?? `f-${++feedSeq.current}`,
+        ts: entry.ts ?? Date.now(),
+        kind: entry.kind,
+        sender: entry.sender,
+        team: entry.team,
+        text: entry.text,
+      };
+      setChatEntries((prev) => [...prev.slice(-39), next]);
+    },
+    [],
+  );
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -349,8 +401,12 @@ export default function GameClient() {
   const lastShownSec = useRef(-1);
   const heatRef = useRef(0);
   const policeActiveRef = useRef(false);
-  const weaponDropsRef = useRef<WeaponDrop[]>([...BAIRRO_WEAPON_SPAWNS]);
+  const weaponDropsRef = useRef<WeaponDrop[]>([...(MAPS[wantedMap].weaponSpawns ?? BAIRRO_WEAPON_SPAWNS)]);
   const statusRef = useRef<ConnectionStatus>("connecting");
+  const matchPhaseRef = useRef<MatchInfo["phase"]>("playing");
+  const matchCountdownRef = useRef(0);
+  const demoInvRef = useRef(emptyInventory());
+  const demoLooseSeqRef = useRef(0);
 
   const localStateRef = useRef<CharacterVisualState>({
     id: "local",
@@ -385,6 +441,17 @@ export default function GameClient() {
   /** J premido (as armas automáticas disparam enquanto estiver) */
   const fireHeld = useRef(false);
   const dropQueued = useRef(false);
+  const demoGrabUntilRef = useRef(0);
+  const demoPoliceCarRef = useRef<{
+    phase: "driving" | "unloading" | "done";
+    x: number;
+    z: number;
+    stopX: number;
+    dir: number;
+    startedAt: number;
+    spawned: number;
+    total: number;
+  } | null>(null);
   /** Q: quando começou a carregar (null = não está) e a carga a enviar no próximo tick */
   const throwChargeStart = useRef<number | null>(null);
   const throwQueued = useRef<number | null>(null);
@@ -431,8 +498,16 @@ export default function GameClient() {
     grabQueued.current = true;
   }, []);
   const triggerUse = useCallback(() => {
+    if (statusRef.current === "online" && matchPhaseRef.current === "waiting") {
+      showToast(
+        matchCountdownRef.current > 0
+          ? `Aguarda ${matchCountdownRef.current}s pelo início da partida para apanhar objectos.`
+          : "Aguarda o início da partida para apanhar objectos.",
+      );
+      return;
+    }
     useQueued.current = true;
-  }, []);
+  }, [showToast]);
   /** Inimigos para a linha de mira (a ajuda do arremesso): posições como as vemos. */
   const aimEnemies = useCallback((): AimCandidate[] => {
     const me = metaRef.current[roomRef.current?.sessionId ?? ""];
@@ -452,6 +527,42 @@ export default function GameClient() {
     swapQueued.current = true;
     setSwapping(true);
     setTimeout(() => setSwapping(false), SWAP_MS);
+  }, []);
+  const triggerDrop = useCallback(() => {
+    dropQueued.current = true;
+  }, []);
+  const cycleCameraMode = useCallback(() => {
+    const order: readonly CameraViewMode[] = ["iso", "second", "first"];
+    const next = order[(order.indexOf(cameraModeRef.current) + 1) % order.length]!;
+    cameraModeRef.current = next;
+    cameraYawRef.current = localStateRef.current.dir;
+    setCameraMode(next);
+    showToast(`Visão: ${CAMERA_VIEW_LABEL[next]}`);
+  }, [showToast]);
+
+  const toggleQuality = useCallback(() => {
+    const q = quality === "high" ? "low" : "high";
+    setQualityChosen(true);
+    storeQuality(q);
+    setQuality(q);
+  }, [quality]);
+  const sendChat = useCallback(
+    (text: string, channel: ChatChannel) => {
+      if (roomRef.current) {
+        roomRef.current.send(MSG.chat, { text, channel });
+      } else {
+        pushFeed({
+          kind: matchModeRef.current === "ffa" ? "room" : channel,
+          sender: localStateRef.current.name,
+          team: localStateRef.current.team,
+          text,
+        });
+      }
+    },
+    [pushFeed],
+  );
+  const handleChatFocus = useCallback((focused: boolean) => {
+    if (focused) keysPressed.current.clear();
   }, []);
   /** Esquadrões: ordem do líder (teclas 1, 2, 3 ou os botões no telemóvel). */
   const sendOrder = useCallback(
@@ -487,6 +598,7 @@ export default function GameClient() {
       session.nickname || `Maka-${Math.floor(100 + Math.random() * 899)}`;
     setPlayerName(finalName);
     setTeam(session.team);
+    setStoredPortrait(findAvatarPreset(getStoredAvatarPresetId())?.portrait ?? null);
     localStateRef.current.name = finalName;
     localStateRef.current.team = session.team;
   }, []);
@@ -534,6 +646,19 @@ export default function GameClient() {
       if (key === "e") triggerUse();
       if (key === "r") triggerSwap();
       if (key === "g") dropQueued.current = true;
+      if (key === "v") {
+        cycleCameraMode();
+        return;
+      }
+      if (key === "m") {
+        setShowMiniMap((v) => !v);
+        return;
+      }
+      if (key === "t") {
+        e.preventDefault();
+        setChatOpen(true);
+        return;
+      }
       if (key === "q") setThrow(true);
       if (key === "1" || key === "2" || key === "3") sendOrder(SQUAD_ORDERS[Number(key) - 1]!);
       if (key === " ") {
@@ -556,7 +681,7 @@ export default function GameClient() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [triggerPunch, triggerGrab, triggerUse, triggerSwap, setBlock, setThrow, sendOrder]);
+  }, [triggerPunch, triggerGrab, triggerUse, triggerSwap, setBlock, setThrow, sendOrder, cycleCameraMode]);
 
   // Ligação Colyseus + fallback Demo Local
   useEffect(() => {
@@ -569,6 +694,19 @@ export default function GameClient() {
 
     const session = getStoredSession();
     const finalTeam = session.team;
+
+    function syncBrowserRoomUrl(code: string, rid: string, map: MapId, modeVal?: GameMode) {
+      if (typeof window === "undefined" || !code || !rid) return;
+      const params = new URLSearchParams();
+      params.set("room", code);
+      params.set("rid", rid);
+      if (modeVal) params.set("mode", modeVal);
+      if (map !== "bairro") params.set("map", map);
+      const next = `/jogo?${params.toString()}`;
+      if (`${window.location.pathname}${window.location.search}` !== next) {
+        window.history.replaceState(null, "", next);
+      }
+    }
 
     async function connect() {
       try {
@@ -586,12 +724,15 @@ export default function GameClient() {
             (await client.join(ROOM_NAME, base).catch(() => null)) ??
             (await client.create(ROOM_NAME, { ...base, band, roomCode: generateRoomCode() }));
         } else {
-          joinedRoom = await client.joinOrCreate(ROOM_NAME, {
-            team: finalTeam,
-            roomCode,
-            mapId: wantedMap,
-            ...createOptions,
-          });
+          joinedRoom =
+            (joinRoomId ? await client.joinById(joinRoomId, { team: finalTeam }).catch(() => null) : null) ??
+            (await client.join(ROOM_NAME, { team: finalTeam, roomCode }).catch(() => null)) ??
+            (await client.joinOrCreate(ROOM_NAME, {
+              team: finalTeam,
+              roomCode,
+              mapId: wantedMap,
+              ...createOptions,
+            }));
         }
         let snappedToSpawn = false;
 
@@ -601,6 +742,8 @@ export default function GameClient() {
         }
 
         roomRef.current = joinedRoom;
+        setJoinedRoomId(joinedRoom.roomId);
+        if (roomCode) syncBrowserRoomUrl(roomCode, joinedRoom.roomId, wantedMap);
         setMySessionId(joinedRoom.sessionId);
         localStateRef.current.id = joinedRoom.sessionId;
         statusRef.current = "online";
@@ -627,15 +770,57 @@ export default function GameClient() {
             involvesLocal: hit.attackerId === me || hit.targetId === me,
           });
           if (hit.targetId === me) {
-            if (hit.kind === "car") showToast(hit.eliminated ? "Atropelado! Estás fora." : "Atropelado! -1 vida");
-            else if (hit.eliminated) showToast("Estás fora!");
-            else if (hit.lifeLost) showToast("Perdeste uma vida!");
+            if (hit.kind === "car") {
+              const msg = hit.eliminated ? "Atropelado! Estás fora." : "Atropelado! -1 vida";
+              showToast(msg);
+              pushFeed({ kind: "system", text: msg });
+            } else if (hit.eliminated) {
+              showToast("Estás fora!");
+              pushFeed({ kind: "system", text: "Foste eliminado desta ronda." });
+            } else if (hit.lifeLost) {
+              showToast("Perdeste uma vida!");
+              pushFeed({ kind: "system", text: "Perdeste 1 vida." });
+            }
+          } else if (hit.eliminated && hit.targetId) {
+            const targetName = metaRef.current[hit.targetId]?.name;
+            if (targetName) pushFeed({ kind: "system", text: `${targetName} foi eliminado!` });
           }
           if (hit.attackerId === me && hit.weaponBroke && hit.weapon) showToast(`A tua ${ITEMS[hit.weapon].label.toLowerCase()} partiu-se!`);
           if (hit.targetId === me && hit.shieldBroke) showToast("O teu escudo partiu-se!");
-          // "POW!" nos golpes fortes e nos objectos atirados que acertam
-          if (!hit.blocked && (hit.kind === "projectile" || HIT_STRENGTH[hit.kind] >= 0.7 || hit.weapon)) addPow(hit.x, hit.z);
-          else if (hit.blocked && hit.kind === "projectile") addPow(hit.x, hit.z, "BLOCK!");
+          // "MOROTE!" nas projecções de jiu-jitsu + voo parabólico da vítima
+          if (hit.kind === "throw" && !hit.blocked) {
+            const attackerPos =
+              hit.attackerId === me ? localStateRef.current : remoteRefs.current.get(hit.attackerId)?.current;
+            const ax = attackerPos?.x ?? hit.x;
+            const az = attackerPos?.z ?? hit.z;
+            const d = Math.hypot(hit.x - ax, hit.z - az);
+            const sx = d > 0.01 ? ax + ((hit.x - ax) / d) * 0.55 : hit.x;
+            const sz = d > 0.01 ? az + ((hit.z - az) / d) * 0.55 : hit.z;
+            startMoroteThrow({
+              attackerId: hit.attackerId,
+              targetId: hit.targetId,
+              startX: sx,
+              startZ: sz,
+              endX: hit.x,
+              endZ: hit.z,
+              involvesLocal: hit.attackerId === me || hit.targetId === me,
+            });
+            addPow(hit.x, hit.z, "MOROTE!");
+            if (hit.attackerId === me) {
+              const victim = metaRef.current[hit.targetId]?.name;
+              const msg = victim ? `MOROTE! Projectaste ${victim}!` : "MOROTE aplicado!";
+              showToast(msg);
+              pushFeed({ kind: "system", text: msg });
+            } else if (hit.targetId === me) {
+              const attacker = metaRef.current[hit.attackerId]?.name;
+              const msg = attacker ? `Levaste um MOROTE de ${attacker}!` : "Levaste um MOROTE!";
+              showToast(msg);
+              pushFeed({ kind: "system", text: msg });
+            }
+          } else if (!hit.blocked && (hit.kind === "projectile" || HIT_STRENGTH[hit.kind] >= 0.7 || hit.weapon)) {
+            // "POW!" nos golpes fortes e nos objectos atirados que acertam
+            addPow(hit.x, hit.z);
+          } else if (hit.blocked && hit.kind === "projectile") addPow(hit.x, hit.z, "BLOCK!");
         });
         // objectos atirados: o cliente desenha-os e toca o som de cada um
         joinedRoom.onMessage(MSG.projectile, (raw: unknown) => {
@@ -655,8 +840,27 @@ export default function GameClient() {
           }
         });
         joinedRoom.onMessage(MSG.water, (w: WaterMessage) => {
-          if (w.playerId === joinedRoom?.sessionId) showToast(WATER_TEXT[w.kind](w.stored));
-          else if (w.targetId === joinedRoom?.sessionId) showToast("Um colega deu-te água: +1 vida");
+          if (w.playerId === joinedRoom?.sessionId) {
+            const msg = WATER_TEXT[w.kind](w.stored);
+            showToast(msg);
+            pushFeed({ kind: "system", text: msg });
+          } else if (w.targetId === joinedRoom?.sessionId) {
+            showToast("Um colega deu-te água: +1 vida");
+            pushFeed({ kind: "system", text: "Um colega deu-te água: +1 vida" });
+          }
+        });
+        joinedRoom.onMessage(MSG.chat, (raw: unknown) => {
+          const parsed = ChatMessageSchema.safeParse(raw);
+          if (!active || !parsed.success) return;
+          const m = parsed.data;
+          pushFeed({
+            id: m.id,
+            kind: m.channel,
+            sender: m.senderName,
+            team: m.team,
+            text: m.text,
+            ts: m.ts,
+          });
         });
         joinedRoom.onMessage(MSG.matchEnded, (m: MatchEndedMessage) => {
           if (!active) return;
@@ -670,7 +874,10 @@ export default function GameClient() {
         });
 
         joinedRoom.onMessage(MSG.notice, (n: NoticeMessage) => {
-          if (active) showToast(n.text);
+          if (active) {
+            showToast(n.text);
+            pushFeed({ kind: "system", text: n.text });
+          }
         });
 
         joinedRoom.onMessage(MSG.shot, (raw: unknown) => {
@@ -681,8 +888,19 @@ export default function GameClient() {
           const me = localStateRef.current;
           const dist = Math.hypot(s.x0 - me.x, s.z0 - me.z);
           playGunshot(s.weapon, Math.max(0.15, 1 - dist / 40));
-          if (s.targetId && !s.blocked) addPow(s.x1, s.z1, "POW!");
-          else if (s.blocked) addPow(s.x1, s.z1, "TANG!");
+          if (s.targetId && !s.blocked) {
+            addPow(s.x1, s.z1, "POW!");
+            const slen = Math.hypot(s.x1 - s.x0, s.z1 - s.z0) || 1;
+            addBlood({
+              x: s.x1,
+              y: 1.0,
+              z: s.z1,
+              dx: (s.x1 - s.x0) / slen,
+              dz: (s.z1 - s.z0) / slen,
+              intensity: 1.35,
+              puddle: true,
+            });
+          } else if (s.blocked) addPow(s.x1, s.z1, "TANG!");
           if (s.shooterId === joinedRoom!.sessionId && s.ammo === 0) showToast("Sem balas: Q para a atirar");
         });
 
@@ -691,9 +909,13 @@ export default function GameClient() {
           if (!active || !m.success || m.data.playerId !== joinedRoom!.sessionId) return;
           const e = m.data;
           if (e.type === "pick_up" && e.kind) {
-            showToast(`Apanhaste: ${ITEMS[e.kind].label}${e.slot === "carried" ? " (guardado)" : ""}`);
+            const msg = `Apanhaste: ${ITEMS[e.kind].label}${e.slot === "carried" ? " (guardado)" : ""}`;
+            showToast(msg);
+            pushFeed({ kind: "system", text: msg });
           } else if (e.type === "drop_item" && e.kind) {
-            showToast(`Largaste: ${ITEMS[e.kind].label}${e.count && e.count > 1 ? ` x${e.count}` : ""}`);
+            const msg = `Largaste: ${ITEMS[e.kind].label}${e.count && e.count > 1 ? ` x${e.count}` : ""}`;
+            showToast(msg);
+            pushFeed({ kind: "system", text: msg });
           }
         });
 
@@ -706,21 +928,31 @@ export default function GameClient() {
           if (msg.type === "start") {
             setPoliceAlertAt(Date.now());
             playSiren(3.5);
-            showToast(msg.wantedId === myId ? "MAKA A 100%! A POLÍCIA CHEGOU e ÉS O PROCURADO!" : "MAKA A 100%! A polícia chegou!");
+            registerPoliceArrival({ x: msg.x ?? 0, z: msg.z ?? 0, count: msg.count ?? 2 });
+            const txt = msg.wantedId === myId ? "MAKA A 100%! A POLÍCIA CHEGOU e ÉS O PROCURADO!" : "MAKA A 100%! A polícia chegou!";
+            showToast(txt);
+            pushFeed({ kind: "system", text: txt });
           } else if (msg.type === "hold" && msg.targetId) {
             const id = msg.targetId;
             setHeldIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
             setTimeout(() => setHeldIds((ids) => ids.filter((x) => x !== id)), ARREST_MS + 600);
             if (id === myId) showToast("A polícia está a algemar-te! Os colegas podem soltar-te.");
           } else if (msg.type === "arrest") {
-            showToast(msg.targetId === myId ? "Foste preso!" : `${nameOf(msg.targetId)} foi preso`);
+            const txt = msg.targetId === myId ? "Foste preso!" : `${nameOf(msg.targetId)} foi preso`;
+            showToast(txt);
+            pushFeed({ kind: "system", text: txt });
           } else if (msg.type === "ko") {
-            showToast(msg.attackerId === myId ? `Derrubaste um polícia! +${XP_POLICE_KO} XP` : "Um polícia foi ao chão!");
+            const txt = msg.attackerId === myId ? `Derrubaste um polícia! +${XP_POLICE_KO} XP` : "Um polícia foi ao chão!";
+            showToast(txt);
+            pushFeed({ kind: "system", text: txt });
           } else if (msg.type === "reinforce") {
             playSiren(1.5, 0.6);
             showToast("Chegou reforço da polícia");
+            pushFeed({ kind: "system", text: "Chegou reforço da polícia" });
           } else if (msg.type === "leave") {
+            clearPoliceArrival();
             showToast("A polícia foi-se embora");
+            pushFeed({ kind: "system", text: "A polícia foi-se embora" });
           }
         });
 
@@ -745,12 +977,30 @@ export default function GameClient() {
             setHeat(state.heat);
           }
           if (typeof state.mode === "string") matchModeRef.current = state.mode as GameMode;
-          if (typeof state.roomCode === "string" && state.roomCode) setShownCode((c) => (c === state.roomCode ? c : (state.roomCode as string)));
+          if (typeof state.roomCode === "string" && state.roomCode) {
+            setShownCode((c) => (c === state.roomCode ? c : (state.roomCode as string)));
+            const resolvedMap: MapId = isMapId(state.mapId as string)
+              ? (state.mapId as MapId)
+              : isMapId(mapRef.current.id)
+                ? mapRef.current.id
+                : wantedMap;
+            syncBrowserRoomUrl(state.roomCode, joinedRoom!.roomId, resolvedMap, (state.mode as GameMode) ?? matchModeRef.current);
+          }
           // armas no chão (vêm do servidor)
           const drops = entriesOf<WeaponDropState>(state.weapons).map(([id, w]) => ({ id, kind: w.kind, x: w.x, z: w.z }));
+          const prevDrops = weaponDropsRef.current;
           if (
-            drops.length !== weaponDropsRef.current.length ||
-            drops.some((d, i) => d.id !== weaponDropsRef.current[i]?.id)
+            drops.length !== prevDrops.length ||
+            drops.some((d, i) => {
+              const prev = prevDrops[i];
+              return (
+                !prev ||
+                d.id !== prev.id ||
+                d.kind !== prev.kind ||
+                Math.abs(d.x - prev.x) > 0.01 ||
+                Math.abs(d.z - prev.z) > 0.01
+              );
+            })
           ) {
             weaponDropsRef.current = drops;
             setWeaponDrops(drops);
@@ -806,6 +1056,8 @@ export default function GameClient() {
               counts,
             };
             modeRef.current = info.mode;
+            matchPhaseRef.current = info.phase;
+            matchCountdownRef.current = info.countdownS;
             setMatch((prev) => (JSON.stringify(prev) === JSON.stringify(info) ? prev : info));
             const sc: ScoreInfo = {
               mine: plain.find((p) => p.id === joinedRoom?.sessionId)?.kos ?? 0,
@@ -842,6 +1094,18 @@ export default function GameClient() {
               count: plain.filter((p) => p.police && !p.out).length,
             };
             setPolice((prev) => (JSON.stringify(prev) === JSON.stringify(pol) ? prev : pol));
+            const nextRoster: HudRosterEntry[] = plain
+              .filter((p) => !p.police && !p.npc)
+              .sort((a, b) => b.kos - a.kos || a.name.localeCompare(b.name))
+              .map((p) => ({
+                id: p.id,
+                name: p.name,
+                team: p.team,
+                kos: p.kos,
+                bot: p.bot,
+                isMe: p.id === joinedRoom?.sessionId,
+              }));
+            setRoster((prev) => (JSON.stringify(prev) === JSON.stringify(nextRoster) ? prev : nextRoster));
             const mine = plain.find((p) => p.id === joinedRoom?.sessionId);
             if (mine) setArrested(mine.arrested);
           }
@@ -960,7 +1224,7 @@ export default function GameClient() {
       pendingInputs.current.clear();
       interpBuffer.current.clear();
     };
-  }, [roomCode, wantedMap, askedMap, showToast, predictStep]);
+  }, [roomCode, joinRoomId, wantedMap, askedMap, showToast, predictStep]);
 
   // Loop fixo de inputs a 20 Hz (50 ms) + interpolação de jogadores remotos
   useEffect(() => {
@@ -976,7 +1240,18 @@ export default function GameClient() {
       if (keys.has("a") || keys.has("arrowleft")) dx -= 1;
       if (keys.has("d") || keys.has("arrowright")) dx += 1;
 
-      const move = normalizeMove(dx, dz);
+      // Em 1ª e 2ª pessoa, o movimento roda relativamente à orientação da câmara
+      let moveDx = dx;
+      let moveDz = dz;
+      if (cameraModeRef.current !== "iso" && (dx !== 0 || dz !== 0)) {
+        const yaw = cameraYawRef.current;
+        const sin = Math.sin(yaw);
+        const cos = Math.cos(yaw);
+        moveDx = -dz * sin - dx * cos;
+        moveDz = -dz * cos + dx * sin;
+      }
+
+      const move = normalizeMove(moveDx, moveDz);
       // direcção de mira: largar W e D quase juntos não perde a diagonal
       const tracker = aimTrackerRef.current;
       const before = tracker.dir;
@@ -985,10 +1260,39 @@ export default function GameClient() {
         if (aimDir !== before) localStateRef.current.dir = aimDir;
         else tracker.dir = localStateRef.current.dir;
       }
+      let grabDx = move.x;
+      let grabDz = move.z;
+      if (grabQueued.current) {
+        let bestDist = 2.4;
+        let bestTarget: AimCandidate | null = null;
+        for (const e of aimEnemies()) {
+          const r = remoteRefs.current.get(e.id)?.current;
+          if (r && (r.anim === "down" || r.anim === "out")) continue;
+          const d = Math.hypot(e.x - localStateRef.current.x, e.z - localStateRef.current.z);
+          if (d > 0.05 && d <= bestDist) {
+            bestDist = d;
+            bestTarget = e;
+          }
+        }
+        if (bestTarget) {
+          const ex = bestTarget.x - localStateRef.current.x;
+          const ez = bestTarget.z - localStateRef.current.z;
+          const len = Math.hypot(ex, ez) || 1;
+          const nx = ex / len;
+          const nz = ez / len;
+          const faced = Math.atan2(nx, nz);
+          localStateRef.current.dir = faced;
+          tracker.dir = faced;
+          if (grabDx === 0 && grabDz === 0) {
+            grabDx = nx * 0.25;
+            grabDz = nz * 0.25;
+          }
+        }
+      }
       const input: InputMessage = {
         seq: ++seqRef.current,
-        dx: move.x,
-        dz: move.z,
+        dx: grabDx,
+        dz: grabDz,
         punch: punchQueued.current,
         grab: grabQueued.current,
         block: blockHeld.current,
@@ -1056,27 +1360,103 @@ export default function GameClient() {
         roomRef.current.send(MSG.input, input);
       }
 
-      // Arma próxima para apanhar (catana, garrafa, pau)
+      // Arma próxima para apanhar (mais próxima dentro de WEAPON_PICKUP_RANGE)
       let nearWp: WeaponDrop | null = null;
+      let bestWpDist = WEAPON_PICKUP_RANGE;
       for (const wp of weaponDropsRef.current) {
-        if (Math.hypot(wp.x - localStateRef.current.x, wp.z - localStateRef.current.z) <= WEAPON_PICKUP_RANGE) {
+        const dist = Math.hypot(wp.x - localStateRef.current.x, wp.z - localStateRef.current.z);
+        if (dist <= bestWpDist) {
+          bestWpDist = dist;
           nearWp = wp;
-          break;
         }
       }
       setNearWeaponId((prev) => (prev === (nearWp?.id ?? null) ? prev : (nearWp?.id ?? null)));
 
       // no modo demo apanha-se aqui; online quem decide é o servidor (o estado traz a arma na mão)
-      if (input.use && nearWp && statusRef.current === "demo") {
-        setEquippedWeapon(nearWp.kind);
-        localStateRef.current.weapon = nearWp.kind;
-        weaponDropsRef.current = weaponDropsRef.current.filter((w) => w.id !== nearWp!.id);
-        setWeaponDrops(weaponDropsRef.current);
-        showToast(`Apanhaste: ${nearWp.kind.toUpperCase()}`);
+      if (statusRef.current === "demo") {
+        const syncDemoInv = () => {
+          const inv = demoInvRef.current;
+          const active = inv.weapon || null;
+          localStateRef.current.weapon = active;
+          setEquippedWeapon((prev) => (prev === active ? prev : active));
+          nextThrowItem.current = inv.weapon;
+          if (!nextThrowItem.current) throwChargeStart.current = null;
+          setInventory((prev) =>
+            prev.weaponUses === inv.weaponUses &&
+            prev.weaponCount === inv.weaponCount &&
+            prev.pocket === inv.pocket &&
+            prev.pocketUses === inv.pocketUses &&
+            prev.pocketCount === inv.pocketCount
+              ? prev
+              : {
+                  weaponUses: inv.weaponUses,
+                  weaponCount: inv.weaponCount,
+                  pocket: inv.pocket,
+                  pocketUses: inv.pocketUses,
+                  pocketCount: inv.pocketCount,
+                },
+          );
+        };
+
+        if (input.use && nearWp) {
+          const dropped = pickUp(demoInvRef.current, nearWp.kind, freshUses(nearWp.kind));
+          let nextDrops = weaponDropsRef.current.filter((w) => w.id !== nearWp!.id);
+          if (dropped) {
+            const loose: WeaponDrop[] = [];
+            for (let i = 0; i < dropped.count; i++) {
+              loose.push({
+                id: `demo-loose-${++demoLooseSeqRef.current}`,
+                kind: dropped.kind,
+                x: localStateRef.current.x + i * 0.3,
+                z: localStateRef.current.z,
+              });
+            }
+            nextDrops = [...nextDrops, ...loose];
+          }
+          weaponDropsRef.current = nextDrops;
+          setWeaponDrops(nextDrops);
+          syncDemoInv();
+          showToast(
+            `Apanhaste: ${ITEMS[nearWp.kind].label}${demoInvRef.current.weapon === nearWp.kind ? "" : " (guardado)"}`,
+          );
+        }
+
+        if (input.swap && (demoInvRef.current.weapon || demoInvRef.current.pocket)) {
+          swapSlots(demoInvRef.current);
+          syncDemoInv();
+        }
+
+        if (input.drop && demoInvRef.current.weapon) {
+          const st = dropActive(demoInvRef.current);
+          if (st) {
+            const loose: WeaponDrop[] = [];
+            for (let i = 0; i < st.count; i++) {
+              loose.push({
+                id: `demo-loose-${++demoLooseSeqRef.current}`,
+                kind: st.kind,
+                x: localStateRef.current.x + i * 0.3,
+                z: localStateRef.current.z,
+              });
+            }
+            const nextDrops = [...weaponDropsRef.current, ...loose];
+            weaponDropsRef.current = nextDrops;
+            setWeaponDrops(nextDrops);
+            syncDemoInv();
+            showToast(`Largaste: ${ITEMS[st.kind].label}`);
+          }
+        }
       }
 
-      // Simulação de Calor (Maka) & 5 Polícias em modo Demo Local
+      // Simulação local em Demo (inclui animação Morote no L) e Calor (Maka) & 5 Polícias
       if (statusRef.current === "demo") {
+        const nowDemo = performance.now();
+        if (input.grab) {
+          demoGrabUntilRef.current = nowDemo + 700;
+          localStateRef.current.actionId = (localStateRef.current.actionId ?? 0) + 1;
+        }
+        if (nowDemo < demoGrabUntilRef.current) {
+          localStateRef.current.anim = "grab";
+        }
         if (input.punch || input.grab) {
           heatRef.current = Math.min(HEAT_MAX, heatRef.current + HEAT_PER_HIT);
         } else if (!policeActiveRef.current) {
@@ -1086,20 +1466,141 @@ export default function GameClient() {
 
         if (heatRef.current >= HEAT_MAX && !policeActiveRef.current) {
           policeActiveRef.current = true;
-          const squad: Array<[string, PoliceState]> = POLICE_SPAWN_POINTS.map((sp, i) => [
-            `policia-${i + 1}`,
-            { id: `policia-${i + 1}`, x: sp.x, z: sp.z, dir: 0, anim: "run" },
+          const stopX = Math.max(-18, Math.min(18, localStateRef.current.x));
+          const startCarX = stopX - 18;
+          const carZ = 24.5;
+          const total = 2;
+          demoPoliceCarRef.current = {
+            phase: "driving",
+            x: startCarX,
+            z: carZ,
+            stopX,
+            dir: Math.PI / 2,
+            startedAt: nowDemo,
+            spawned: 0,
+            total,
+          };
+          vehicleStore.sync([
+            [
+              "demo-police-car",
+              { id: "demo-police-car", kind: "police", x: startCarX, z: carZ, dir: Math.PI / 2, speed: 14, horn: true },
+            ],
           ]);
-          policeStore.sync(squad);
-          setPoliceIds(policeStore.ids());
-          showToast("MAKA NO MÁXIMO! 5 Polícias a intervir!");
+          setVehicleIds(vehicleStore.ids());
+          playSiren(2.0, 0.7);
+          showToast("MAKA NO MÁXIMO! A polícia chegou de carro!");
         }
 
         if (policeActiveRef.current) {
+          const dCar = demoPoliceCarRef.current;
+          if (dCar) {
+            if (dCar.phase === "driving") {
+              dCar.x += 16 * TICK_DT;
+              if (dCar.x >= dCar.stopX) {
+                dCar.x = dCar.stopX;
+                dCar.phase = "unloading";
+                dCar.startedAt = nowDemo;
+                registerPoliceArrival({ x: dCar.stopX, z: dCar.z, dir: dCar.dir, count: dCar.total });
+                vehicleStore.sync([
+                  [
+                    "demo-police-car",
+                    { id: "demo-police-car", kind: "police", x: dCar.stopX, z: dCar.z, dir: dCar.dir, speed: 0, horn: false },
+                  ],
+                ]);
+              } else {
+                vehicleStore.sync([
+                  [
+                    "demo-police-car",
+                    { id: "demo-police-car", kind: "police", x: dCar.x, z: dCar.z, dir: dCar.dir, speed: 14, horn: false },
+                  ],
+                ]);
+              }
+            } else if (dCar.phase === "unloading") {
+              const shouldSpawn = Math.min(dCar.total, Math.floor((nowDemo - dCar.startedAt) / 220) + 1);
+              if (shouldSpawn > dCar.spawned) {
+                const spawnedRows: Array<[string, PoliceState]> = [];
+                for (const id of policeStore.ids()) {
+                  const cur = policeStore.data(id);
+                  if (cur) spawnedRows.push([id, cur]);
+                }
+                while (dCar.spawned < shouldSpawn) {
+                  dCar.spawned += 1;
+                  const side = dCar.spawned % 2 === 0 ? 1.4 : -1.4;
+                  const pid = `policia-${dCar.spawned}`;
+                  spawnedRows.push([
+                    pid,
+                    { id: pid, x: dCar.stopX + side * 0.4, z: dCar.z - 1.5, dir: Math.PI, anim: "run" },
+                  ]);
+                }
+                policeStore.sync(spawnedRows);
+                setPoliceIds(policeStore.ids());
+                if (dCar.spawned >= dCar.total) dCar.phase = "done";
+              }
+            }
+          }
+          let demoMoroteTargetId: string | null = null;
+          let demoPunchTargetId: string | null = null;
+          if (input.grab) {
+            let bestDist = 2.4;
+            for (const pid of policeStore.ids()) {
+              const p = policeStore.data(pid);
+              if (!p) continue;
+              const d = Math.hypot(p.x - localStateRef.current.x, p.z - localStateRef.current.z);
+              if (d <= bestDist) {
+                bestDist = d;
+                demoMoroteTargetId = pid;
+              }
+            }
+          } else if (input.punch) {
+            let bestDist = 1.5;
+            for (const pid of policeStore.ids()) {
+              const p = policeStore.data(pid);
+              if (!p) continue;
+              const d = Math.hypot(p.x - localStateRef.current.x, p.z - localStateRef.current.z);
+              if (d <= bestDist) {
+                bestDist = d;
+                demoPunchTargetId = pid;
+              }
+            }
+          }
+
           const updated: Array<[string, PoliceState]> = [];
           for (const pid of policeStore.ids()) {
             const p = policeStore.data(pid);
             if (!p) continue;
+            if (pid === demoMoroteTargetId) {
+              const ex = p.x - localStateRef.current.x;
+              const ez = p.z - localStateRef.current.z;
+              const len = Math.hypot(ex, ez) || 1;
+              const nx = ex / len;
+              const nz = ez / len;
+              localStateRef.current.dir = Math.atan2(nx, nz);
+              const landed = stepMovement({ x: p.x, z: p.z }, nx, nz, {
+                dt: 0.4,
+                speed: 6.5,
+                obstacles: mapRef.current.obstacles,
+                bounds: mapRef.current.bounds,
+              });
+              startMoroteThrow({
+                attackerId: "local-demo",
+                targetId: pid,
+                startX: p.x,
+                startZ: p.z,
+                endX: landed.x,
+                endZ: landed.z,
+                involvesLocal: true,
+              });
+              addPow(landed.x, landed.z, "MOROTE!");
+              updated.push([pid, { ...p, x: landed.x, z: landed.z, dir: Math.atan2(-nx, -nz), anim: "punch_r" }]);
+              continue;
+            }
+            if (pid === demoPunchTargetId) {
+              const ex = p.x - localStateRef.current.x;
+              const ez = p.z - localStateRef.current.z;
+              const len = Math.hypot(ex, ez) || 1;
+              addBlood({ x: p.x, y: 1.0, z: p.z, dx: ex / len, dz: ez / len, intensity: 1.1, puddle: true });
+              addPow(p.x, p.z);
+            }
             const dxP = localStateRef.current.x - p.x;
             const dzP = localStateRef.current.z - p.z;
             const dist = Math.hypot(dxP, dzP);
@@ -1135,6 +1636,7 @@ export default function GameClient() {
       if (!isOutRef.current) {
         cameraTargetRef.current.x = localStateRef.current.x;
         cameraTargetRef.current.z = localStateRef.current.z;
+        cameraTargetRef.current.dir = localStateRef.current.dir;
       } else {
         const ids = [...remoteRefs.current.keys()].filter((id) => {
           const m = metaRef.current[id];
@@ -1145,6 +1647,7 @@ export default function GameClient() {
         if (r) {
           cameraTargetRef.current.x = r.x;
           cameraTargetRef.current.z = r.z;
+          cameraTargetRef.current.dir = r.dir;
         }
         const name = pick ? (metaRef.current[pick]?.name ?? "") : "";
         setWatching((w) => (w === name ? w : name));
@@ -1164,11 +1667,19 @@ export default function GameClient() {
     return () => clearInterval(interval);
   }, [predictStep]);
 
+  const nearWeaponDrop = nearWeaponId ? weaponDrops.find((w) => w.id === nearWeaponId) : null;
+  const nearWeaponLabel = nearWeaponDrop ? ITEMS[nearWeaponDrop.kind].label : null;
+  const decodedLook = useMemo(() => decodeLook(myLook), [myLook]);
+  const hudPortrait = storedPortrait ?? (decodedLook ? matchAvatarPreset(decodedLook)?.portrait ?? null : null);
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-candongueiro-navy select-none">
       <GameHud
         playerName={playerName}
         team={team}
+        portrait={hudPortrait}
+        level={score.level}
+        mapId={mapId}
         roomCode={shownCode}
         onInvite={shownCode ? () => setInviteOpen(true) : undefined}
         timeLeftMs={timeLeftMs}
@@ -1186,27 +1697,57 @@ export default function GameClient() {
         pocketCount={inventory.pocketCount}
         swapping={swapping}
         inMud={inMud}
+        hasWater={hasWater}
+        nearWeaponLabel={nearWeaponLabel}
+        nearZungueira={nearZungId !== null}
         pingMs={pingMs}
         status={status}
+        score={score}
+        match={match}
+        roster={roster}
+        quality={quality}
+        onToggleQuality={toggleQuality}
+        onToggleLegend={() => setShowLegend((v) => !v)}
+        cameraMode={cameraMode}
+        onCycleCamera={cycleCameraMode}
+        showMiniMap={showMiniMap}
+        onToggleMiniMap={() => setShowMiniMap((v) => !v)}
+        onSwap={triggerSwap}
+        onDrop={triggerDrop}
+        onUse={triggerUse}
+        onOrder={match.mode === "squads" ? sendOrder : undefined}
+        isTouch={touch}
       />
 
-      {status === "online" && (
-        <MatchStatus
+      <GameChat
+        entries={chatEntries}
+        open={chatOpen}
+        onOpenChange={setChatOpen}
+        onSend={sendChat}
+        teamChatEnabled={match.mode !== "ffa"}
+        isTouch={touch}
+        onFocusChange={handleChatFocus}
+      />
+
+      {inviteOpen && (
+        <InviteSheet
+          roomCode={shownCode}
+          roomId={joinedRoomId || undefined}
           mode={match.mode}
-          phase={match.phase}
-          countdownS={match.countdownS}
-          teamSize={match.teamSize}
-          counts={match.counts}
-          score={score}
+          mapId={mapId}
+          onClose={() => setInviteOpen(false)}
         />
       )}
-
-      {inviteOpen && <InviteSheet roomCode={shownCode} mapId={mapId} onClose={() => setInviteOpen(false)} />}
 
       <Canvas
         dpr={dpr}
         camera={{ fov: 48, near: 0.5, far: 110, position: [0, 12, 14] }}
-        gl={{ antialias: false, powerPreference: "high-performance" }}
+        gl={{
+          antialias: !cheapGfx,
+          powerPreference: "high-performance",
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.02,
+        }}
       >
         {mapId === "ilha" ? (
           <>
@@ -1217,6 +1758,11 @@ export default function GameClient() {
           <>
             <color attach="background" args={[GOLF2_SKY]} />
             <fog attach="fog" args={[GOLF2_SKY, 34, 86]} />
+          </>
+        ) : mapId === "talatona" ? (
+          <>
+            <color attach="background" args={[TALATONA_SKY]} />
+            <fog attach="fog" args={[TALATONA_SKY, 34, 92]} />
           </>
         ) : (
           <>
@@ -1240,24 +1786,28 @@ export default function GameClient() {
         />
 
         {mapId === "ilha" ? (
-          <IlhaScene targetRef={localStateRef} />
+          <IlhaScene targetRef={localStateRef} cheap={cheapGfx} />
         ) : mapId === "golf2" ? (
-          <Golf2Scene ballRef={ballRef} />
+          <Golf2Scene ballRef={ballRef} cheap={cheapGfx} />
+        ) : mapId === "talatona" ? (
+          <TalatonaScene map={MAPS.talatona} targetRef={localStateRef} cheap={cheapGfx} />
         ) : (
-          <BairroScene map={MAPS.bairro} targetRef={localStateRef} cheap={cheapGfx} />
+          <BairroScene key={mapId} map={MAPS[mapId]} targetRef={localStateRef} cheap={cheapGfx} />
         )}
-        <CameraRig targetRef={cameraTargetRef} bounds={MAPS[mapId].bounds} />
-        <WeaponPickups drops={weaponDrops} nearId={nearWeaponId} />
+        <CameraRig targetRef={cameraTargetRef} bounds={MAPS[mapId].bounds} mode={cameraMode} cameraYawRef={cameraYawRef} />
+        <WeaponPickups drops={weaponDrops} nearId={nearWeaponId} waiting={status === "online" && match.phase === "waiting"} />
         <Npcs
           ids={quality === "high" ? npcIds : npcIds.filter((id, i) => i % 2 === 0 || npcStore.data(id)?.kind === "zungueira")}
           store={npcStore}
           nearZungueiraId={nearZungId}
         />
-        <Vehicles ids={vehicleIds} store={vehicleStore} />
+        <Vehicles ids={vehicleIds} store={vehicleStore} cheap={cheapGfx} />
         <PoliceSquad ids={policeIds} store={policeStore} />
         <DamageNumbers />
         <ThrownItems />
         <PowBursts />
+        <MoroteSlamRings />
+        <BloodFx />
         <GlassShards />
         <GunFx />
         <ThrowCharge
@@ -1291,6 +1841,7 @@ export default function GameClient() {
           held={heldIds.includes(mySessionId)}
           weapon={equippedWeapon || null}
           backItem={inventory.pocket || null}
+          hideBody={cameraMode === "first"}
         />
 
         {/* Outros jogadores (interpolados a 100 ms) */}
@@ -1322,38 +1873,31 @@ export default function GameClient() {
 
       {IS_DEV && showPerf && <DevPerfOverlay stats={perfStats} />}
 
-      {/* avisos curtos (água, atropelamento) e garrafa na mão */}
+      <MiniMap
+        map={MAPS[mapId]}
+        localRef={localStateRef}
+        remoteRefs={remoteRefs}
+        metaRef={metaRef}
+        policeStore={policeStore}
+        vehicleStore={vehicleStore}
+        npcStore={npcStore}
+        weaponDropsRef={weaponDropsRef}
+        cameraMode={cameraMode}
+        myTeam={team}
+        visible={showMiniMap && !overlay}
+        onClose={() => setShowMiniMap(false)}
+      />
+
+      {/* avisos curtos no centro (água, atropelamento, golpes) */}
       {toast && (
-        <div className="pointer-events-none absolute left-1/2 top-48 z-20 -translate-x-1/2 rounded-xl border-2 border-accent-yellow bg-candongueiro-navy/90 px-4 py-2 text-sm font-extrabold text-candongueiro-white shadow-lg">
+        <div className="pointer-events-none absolute left-1/2 top-24 z-20 -translate-x-1/2 rounded-xl border-2 border-accent-yellow bg-[#051024]/92 px-4 py-2 text-sm font-extrabold text-candongueiro-white shadow-lg backdrop-blur-xs">
           {toast}
-        </div>
-      )}
-      {nearWeaponId && (
-        <div className="pointer-events-none absolute left-3 top-24 z-20 rounded-lg border border-amber-300/60 bg-amber-950/85 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wider text-amber-200">
-          Objecto no chão · E para apanhar
-        </div>
-      )}
-      {hasWater && (
-        <div className="pointer-events-none absolute left-3 top-16 z-20 rounded-lg border border-sky-300/60 bg-sky-950/85 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wider text-sky-200">
-          Garrafa de água · E para dar ou beber
         </div>
       )}
 
       {showLegend && !overlay && <ControlsLegend onClose={() => setShowLegend(false)} />}
       {isOut && !overlay && <OutBanner arrested={arrested} watching={watching} />}
       {policeAlertAt > 0 && <PoliceAlert key={policeAlertAt} startedAt={policeAlertAt} />}
-      <button
-        type="button"
-        onClick={() => {
-          const q = quality === "high" ? "low" : "high";
-          setQualityChosen(true);
-          storeQuality(q);
-          setQuality(q);
-        }}
-        className="absolute right-3 top-16 z-20 rounded-lg border border-white/25 bg-candongueiro-navy/80 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider text-candongueiro-white/80"
-      >
-        Gráficos: {quality === "high" ? "alta" : "baixa"}
-      </button>
       {status === "demo" && <DemoBanner />}
       <MatchOverlay overlay={overlay} />
 
@@ -1371,6 +1915,7 @@ export default function GameClient() {
         onOrder={match.mode === "squads" ? sendOrder : undefined}
         canThrow={!!equippedWeapon}
         onSwap={triggerSwap}
+        nearWeaponLabel={nearWeaponLabel}
         useHighlighted={nearZungId !== null || nearWeaponId !== null || hasWater}
       />
     </div>

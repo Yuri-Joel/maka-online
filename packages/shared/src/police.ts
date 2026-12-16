@@ -36,14 +36,16 @@ export const POLICE_SPAWN_POINTS: readonly { x: number; z: number }[] = [
 // Quando o MAKA chega a 100%, chega um carro da polícia com sirene e saem agentes. Vão primeiro ao PROCURADO
 // (quem mais bateu nos últimos tempos), batem com o cassetete e prendem quem estiver no chão ou fraco.
 
-/** No máximo 5 agentes na rua ao mesmo tempo… */
-export const POLICE_MAX = 5;
-/** …e 1 por cada 2 lutadores (arredonda para cima; pelo menos 1). */
+/** No máximo 8 agentes na rua ao mesmo tempo… */
+export const POLICE_MAX = 8;
+/** …e 1 por cada 2 lutadores em lutas pequenas; em lutas grandes chegam reforços até POLICE_MAX. */
 export const POLICE_PER_FIGHTERS = 2;
 
 /** Quantos agentes podem estar na rua com `fighters` lutadores de pé. */
 export function policeLimit(fighters: number): number {
-  return Math.min(POLICE_MAX, Math.max(1, Math.ceil(Math.max(0, fighters) / POLICE_PER_FIGHTERS)));
+  const f = Math.max(0, fighters);
+  if (f <= 6) return Math.max(1, Math.ceil(f / POLICE_PER_FIGHTERS));
+  return Math.min(POLICE_MAX, f - 3);
 }
 
 /** Vida de um agente (uma só: ao chegar a 0 fica KO e é levado). */

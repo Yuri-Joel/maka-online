@@ -2,27 +2,71 @@
 
 import { Billboard, Text } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { PLAYER_SPEED, decodeLook, resolveLook, type Anim, type Team, type WeaponKind } from "@maka/shared";
+import { PLAYER_SPEED, decodeLook, type Anim, type Team, type WeaponKind } from "@maka/shared";
 import { Suspense, useMemo, useRef } from "react";
 import * as THREE from "three";
+import { avatarLookFromConfig } from "@/lib/avatarLook";
+import { sampleMoroteArc, samplePoliceDisembark } from "@/lib/fx";
 import { TEAM_META } from "@/lib/playerSession";
 import { Avatar, type AvatarLook, type AvatarState } from "@/components/game/avatar/Avatar";
+import type { KenneyVariant } from "@/components/game/avatar/kenneySkin";
+
+const BOT_SKINS = ["#3b2219", "#5a3424", "#7a4a32", "#9a6545", "#b98261"] as const;
+const BOT_VARIANTS: readonly KenneyVariant[] = ["small", "large", "medium", "feminine"];
 
 /**
  * Aparência escolhida pelo jogador (Player.look), com a cor da equipa no sítio que ele escolheu.
- * Sem ela (bots, versão antiga): estável a partir do nome.
+ * Sem ela (bots, polícia, versão antiga): alterna entre adolescentes e adultos a partir do nome.
  */
-function lookFor(name: string, shirt: string, encoded?: string): AvatarLook {
+function lookFor(name: string, shirt: string, encoded?: string, police?: boolean): AvatarLook {
+  let h = 0;
+  for (const c of name || "maka") h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const safeShirt = shirt || "#0057B8";
+
+  if (police) {
+    return {
+      sex: "male",
+      modelVariant: "large",
+      shirt: "#14294D",
+      pants: "#101D38",
+      shoes: "#111111",
+      hair: "#141010",
+      skin: BOT_SKINS[h % BOT_SKINS.length]!,
+      footwear: "tenis",
+      shorts: false,
+      shirtStyle: "police",
+      hairStyle: "fade",
+    };
+  }
+
   const cfg = decodeLook(encoded);
   if (cfg) {
-    const r = resolveLook(cfg, shirt);
-    return { sex: r.sex, shirt: r.shirt, pants: r.pants, shoes: r.shoes, hair: r.hair, skin: r.skin, build: r.build, hat: r.hat };
+    return avatarLookFromConfig(cfg, safeShirt);
   }
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const pants = ["#1f2937", "#25456b", "#3b3b3b", "#5a4a3a"][h % 4]!;
-  const shoes = ["#e5e7eb", "#111111", "#d62828", "#f2c200"][(h >> 3) % 4]!;
-  return { sex: h % 3 === 0 ? "female" : "male", shirt, pants, shoes, hair: "#141010" };
+
+  const variant = BOT_VARIANTS[h % BOT_VARIANTS.length]!;
+  const isTeen = variant === "small" || variant === "medium";
+  const isFemale = variant === "feminine" || (variant === "medium" && (h >>> 2) % 3 === 0);
+  const pants = ["#25456b", "#1f2937", "#5a4a3a", "#4b5563"][(h >>> 1) % 4]!;
+  const footwear = isTeen && (h >>> 4) % 2 === 0 ? "chinelos" : "tenis";
+  const shoes =
+    footwear === "chinelos"
+      ? ["#1d4ed8", "#b91c1c"][(h >>> 3) % 2]!
+      : ["#e5e7eb", "#111111", "#f2c200", "#d62828"][(h >>> 3) % 4]!;
+
+  return {
+    sex: isFemale ? "female" : "male",
+    modelVariant: variant,
+    shirt: safeShirt,
+    pants,
+    shoes,
+    hair: "#141010",
+    skin: BOT_SKINS[(h >>> 5) % BOT_SKINS.length]!,
+    footwear,
+    shorts: isTeen,
+    shirtStyle: variant === "small" ? "tank" : isTeen ? "tee" : "street",
+    hairStyle: isFemale ? (isTeen ? "puffs" : "braids") : variant === "small" ? "hightop" : "fade",
+  };
 }
 
 export interface CharacterVisualState {
@@ -63,6 +107,8 @@ interface PlayerCharacterProps {
   wanted?: boolean;
   /** está a ser preso (algemado) */
   held?: boolean;
+  /** esconde o corpo local na visão de 1ª pessoa */
+  hideBody?: boolean;
 }
 
 /**
@@ -82,9 +128,11 @@ export function PlayerCharacter({
   police = false,
   wanted = false,
   held = false,
+  hideBody = false,
 }: PlayerCharacterProps) {
   const rootRef = useRef<THREE.Group>(null);
   const avatarYawRef = useRef<THREE.Group>(null);
+  const flipGroupRef = useRef<THREE.Group>(null);
   const avatarState = useRef<AvatarState>({ anim: initialState.anim, actionId: 0, speed: PLAYER_SPEED });
   const bodyGroupRef = useRef<THREE.Group>(null);
   const leftArmRef = useRef<THREE.Group>(null);
@@ -100,24 +148,60 @@ export function PlayerCharacter({
   const teamColors = TEAM_META[initialState.team] ?? TEAM_META.blue;
   const shirt = color ?? teamColors.primaryColor;
   const look = useMemo(
-    () => lookFor(initialState.name, shirt, initialState.look),
-    [initialState.name, shirt, initialState.look],
+    () => lookFor(initialState.name, shirt, initialState.look, police),
+    [initialState.name, shirt, initialState.look, police],
   );
 
   useFrame((_, delta) => {
     const s = stateRef.current;
     const root = rootRef.current;
     if (!s || !root) return;
+    if (hideBody) {
+      root.visible = false;
+      return;
+    }
 
-    // Suavização 60fps da posição para eliminar micro-travamentos entre ticks de 20Hz
-    const posLerp = Math.min(1, delta * 24);
-    const dx = root.position.x - s.x;
-    const dz = root.position.z - s.z;
-    if (dx * dx + dz * dz > 9) {
-      root.position.set(s.x, 0, s.z);
+    // Saída do carro-patrulha, voo parabólico do Morote Seoi Nage, ou interpolação normal 60fps
+    const disembark = police && s.id ? samplePoliceDisembark(s.id) : null;
+    if (disembark?.hidden) {
+      root.visible = false;
+      return;
+    }
+    root.visible = true;
+
+    const arc = s.id ? sampleMoroteArc(s.id) : null;
+    const flipGroup = flipGroupRef.current;
+    if (disembark) {
+      root.position.set(
+        THREE.MathUtils.lerp(disembark.doorX, s.x, disembark.blend),
+        disembark.hopY,
+        THREE.MathUtils.lerp(disembark.doorZ, s.z, disembark.blend),
+      );
+      if (flipGroup) {
+        flipGroup.rotation.x = THREE.MathUtils.lerp(flipGroup.rotation.x, 0, Math.min(1, delta * 18));
+        flipGroup.position.y = THREE.MathUtils.lerp(flipGroup.position.y, 0, Math.min(1, delta * 18));
+      }
+    } else if (arc) {
+      root.position.set(arc.x, arc.y, arc.z);
+      if (flipGroup) {
+        flipGroup.rotation.x = arc.flipX;
+        flipGroup.position.y = Math.sin(arc.p * Math.PI) * 0.25;
+      }
     } else {
-      root.position.x = THREE.MathUtils.lerp(root.position.x, s.x, posLerp);
-      root.position.z = THREE.MathUtils.lerp(root.position.z, s.z, posLerp);
+      const posLerp = Math.min(1, delta * 24);
+      const dx = root.position.x - s.x;
+      const dz = root.position.z - s.z;
+      if (dx * dx + dz * dz > 9) {
+        root.position.set(s.x, 0, s.z);
+      } else {
+        root.position.x = THREE.MathUtils.lerp(root.position.x, s.x, posLerp);
+        root.position.z = THREE.MathUtils.lerp(root.position.z, s.z, posLerp);
+      }
+      root.position.y = THREE.MathUtils.lerp(root.position.y, 0, posLerp);
+      if (flipGroup) {
+        flipGroup.rotation.x = THREE.MathUtils.lerp(flipGroup.rotation.x, 0, Math.min(1, delta * 18));
+        flipGroup.position.y = THREE.MathUtils.lerp(flipGroup.position.y, 0, Math.min(1, delta * 18));
+      }
     }
     avatarState.current.anim = s.anim;
     avatarState.current.actionId = s.actionId;
@@ -356,8 +440,9 @@ export function PlayerCharacter({
         }
       >
         <group ref={avatarYawRef} rotation={[0, initialState.dir, 0]}>
-          <Avatar look={look} stateRef={avatarState} weapon={(weapon ?? initialState.weapon) || null} backItem={backItem || null} riot={police} lod={!!civilian} cheap={cheap} />
-          {police && <PoliceLetters />}
+          <group ref={flipGroupRef}>
+            <Avatar look={look} stateRef={avatarState} weapon={(weapon ?? initialState.weapon) || null} backItem={backItem || null} riot={police} lod={!!civilian} cheap={cheap} />
+          </group>
           {held && <Handcuffs />}
         </group>
       </Suspense>
@@ -386,28 +471,6 @@ function StreakAura({ strong }: { strong: boolean }) {
         <meshBasicMaterial color={color} transparent opacity={strong ? 0.22 : 0.13} side={THREE.DoubleSide} depthWrite={false} />
       </mesh>
     </group>
-  );
-}
-
-/** "P" branco grande no peito e nas costas da farda. */
-function PoliceLetters() {
-  return (
-    <>
-      <Text position={[0, 1.22, 0.2]} fontSize={0.3} color="#FFFFFF" anchorX="center" anchorY="middle" fontWeight={800}>
-        P
-      </Text>
-      <Text
-        position={[0, 1.25, -0.2]}
-        rotation={[0, Math.PI, 0]}
-        fontSize={0.34}
-        color="#FFFFFF"
-        anchorX="center"
-        anchorY="middle"
-        fontWeight={800}
-      >
-        P
-      </Text>
-    </>
   );
 }
 

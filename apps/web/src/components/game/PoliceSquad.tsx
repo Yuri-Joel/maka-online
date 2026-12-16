@@ -10,10 +10,16 @@ import type { EntityStore } from "@/lib/entityStore";
 
 const POLICE_LOOK: AvatarLook = {
   sex: "male",
-  shirt: "#0B2545",
-  pants: "#0F172A",
+  modelVariant: "large",
+  skin: "#5a3424",
+  shirt: "#14294D",
+  pants: "#101D38",
   shoes: "#111111",
   hair: "#141010",
+  footwear: "tenis",
+  shorts: false,
+  shirtStyle: "police",
+  hairStyle: "fade",
 };
 
 function PoliceOfficer({
@@ -78,7 +84,7 @@ function PoliceOfficer({
       </Billboard>
       <Suspense fallback={null}>
         <group ref={yawRef}>
-          <Avatar look={look} stateRef={avatarState} weapon="pau" />
+          <Avatar look={look} stateRef={avatarState} weapon="pau" riot />
         </group>
       </Suspense>
     </group>

@@ -2,9 +2,9 @@
   "name": "maka-online",
   "private": true,
   "scripts": {
-    "dev": "turbo run dev",
+    "dev": "pnpm --parallel --filter @maka/api --filter @maka/game-server --filter web dev",
     "dev:web": "pnpm --filter web dev",
-    "dev:backend": "turbo run dev --filter=@maka/api --filter=@maka/game-server",
+    "dev:backend": "pnpm --parallel --filter @maka/api --filter @maka/game-server dev",
     "build": "turbo run build",
     "build:web": "pnpm --filter web build",
     "lint:web": "pnpm --filter web lint",

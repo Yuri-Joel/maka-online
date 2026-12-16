@@ -6,34 +6,74 @@
  */
 import { Billboard, Text } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
-import { PEDESTRIAN_RUN_SPEED, PEDESTRIAN_SPEED, ZUNGUEIRA_SPEED, type NpcState } from "@maka/shared";
+import type { HatKind, NpcState } from "@maka/shared";
+import { PEDESTRIAN_RUN_SPEED, PEDESTRIAN_SPEED, ZUNGUEIRA_SPEED } from "@maka/shared";
 import { Suspense, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { Avatar, type AvatarLook, type AvatarState } from "@/components/game/avatar/Avatar";
+import { Avatar, type AvatarAnim, type AvatarLook, type AvatarState } from "@/components/game/avatar/Avatar";
+import type { KenneyVariant } from "@/components/game/avatar/kenneySkin";
 import type { EntityStore } from "@/lib/entityStore";
 
-const SHIRTS = ["#e8e8e8", "#d62828", "#1d6fd1", "#2a9d4b", "#f2c200", "#3a3a3a", "#e8701a", "#7a3e9d", "#0e9aa7", "#c2185b"];
-const PANTS = ["#2d3748", "#1f2937", "#5a4a3a", "#3b4a6b", "#6b6b6b", "#2b2b2b"];
-/** panos (capulanas) e lenços */
-const PANOS = ["#e8701a", "#c2185b", "#2a9d4b", "#7a3e9d", "#0e9aa7", "#f2c200"];
-const SHOES = ["#111111", "#e5e7eb", "#6b4423", "#1d6fd1"];
+const SHIRTS = ["#e6dfd3", "#9c322c", "#24578a", "#2f6e44", "#c79a2b", "#26292e", "#bd5c26", "#5e3b73", "#1d6d73", "#94355a"];
+const PANTS = ["#2a405c", "#20252b", "#59483a", "#3a4659", "#4f5256", "#46522e"];
+const SKINS = ["#3b2219", "#5a3424", "#7a4a32", "#9a6545", "#b98261"];
+/** panos (capulanas) e lenços em tons reais de tecido */
+const PANOS = ["#bf5c26", "#9c2f53", "#2b7345", "#603c7a", "#1e747d", "#c79a2b"];
+const SHOES = ["#181a1d", "#dcd7ce", "#224578", "#8f2c27"];
+const HATS: ReadonlyArray<{ kind: HatKind; color: string } | null> = [
+  null,
+  null,
+  null,
+  { kind: "bone", color: "#1c222b" },
+  { kind: "gorro", color: "#2d4c39" },
+  { kind: "chapeu", color: "#bda066" },
+  { kind: "lenco", color: "#9c2f2c" },
+];
+const VARIANTS: readonly KenneyVariant[] = ["small", "feminine", "medium", "large"];
+const NPC_IDLE_ANIMS: readonly AvatarAnim[] = ["idle", "idle_look", "idle_arms", "talk", "talk_phone"];
 
-function pick<T>(list: T[], n: number): T {
-  return list[Math.abs(n) % list.length]!;
+function pick<T>(list: readonly T[], n: number): T {
+  const idx = Math.abs(Math.trunc(Number.isFinite(n) ? n : 0)) % list.length;
+  return list[idx]!;
 }
 
 function pedestrianLook(variant: number): AvatarLook {
-  const woman = variant % 2 === 1;
+  const modelVariant = pick(VARIANTS, variant);
+  const isTeen = modelVariant === "small" || modelVariant === "medium";
+  const woman = modelVariant === "feminine" || (modelVariant === "medium" && variant % 3 === 1);
+  const chinelos = (isTeen && variant % 2 === 0) || (woman && variant % 4 === 1);
+  const wrapWoman = woman && !isTeen && variant % 2 === 1;
+
   return {
     sex: woman ? "female" : "male",
+    modelVariant,
+    skin: pick(SKINS, variant * 3 + 1),
     shirt: pick(SHIRTS, variant * 7 + 2),
-    pants: woman ? pick(PANOS, variant) : pick(PANTS, variant * 5),
-    shoes: pick(SHOES, variant * 3),
-    hair: woman ? pick(PANOS, variant + 2) : "#141010",
+    pants: wrapWoman ? pick(PANOS, variant) : pick(PANTS, variant * 5),
+    shoes: chinelos ? pick(["#224578", "#8f2c27", "#5e3e23"], variant) : pick(SHOES, variant * 3),
+    footwear: chinelos ? "chinelos" : "tenis",
+    hair: wrapWoman ? pick(PANOS, variant + 2) : "#141010",
+    hat: wrapWoman ? null : pick(HATS, variant * 5 + 1),
+    shorts: isTeen && !wrapWoman,
+    camo: !wrapWoman && pick(PANTS, variant * 5) === "#46522e",
+    shirtStyle: wrapWoman ? "zungueira" : isTeen ? (chinelos ? "tank" : "tee") : "street",
+    hairStyle: wrapWoman ? "headwrap" : woman ? (isTeen ? "puffs" : "braids") : isTeen ? "hightop" : "fade",
   };
 }
 
-const ZUNGUEIRA_LOOK: AvatarLook = { sex: "female", shirt: "#f2c200", pants: "#e8701a", shoes: "#6b4423", hair: "#d62828" };
+const ZUNGUEIRA_LOOK: AvatarLook = {
+  sex: "female",
+  modelVariant: "feminine",
+  skin: "#5a3424",
+  shirt: "#cc9e2b",
+  pants: "#bf5c26",
+  shoes: "#5e3e23",
+  footwear: "chinelos",
+  hair: "#9c2f2c",
+  shorts: false,
+  shirtStyle: "zungueira",
+  hairStyle: "headwrap",
+};
 
 export function Npcs({
   ids,
@@ -76,8 +116,8 @@ function Npc({
   const state = useRef<AvatarState>({ anim: "walk", speed: PEDESTRIAN_SPEED });
   const zung = kind === "zungueira";
   const look = useMemo(() => (zung ? ZUNGUEIRA_LOOK : pedestrianLook(variant)), [zung, variant]);
-  // parados: uns conversam, outros esperam
-  const talker = variant % 3 === 0;
+  // parados: variedade natural de poses (conversar, mexer no telefone, olhar à volta, braços cruzados)
+  const idleAnim = zung ? "idle" : pick(NPC_IDLE_ANIMS, variant);
 
   useFrame(({ clock }, delta) => {
     const s = store.sample(id);
@@ -90,7 +130,7 @@ function Npc({
     yaw.current.rotation.y += diff * Math.min(1, delta * 8);
 
     const st = state.current;
-    st.anim = d.anim === "run" ? "run" : d.anim === "walk" ? "stroll" : talker ? "talk" : "idle";
+    st.anim = d.anim === "run" ? "run" : d.anim === "walk" ? "stroll" : idleAnim;
     st.speed = zung
       ? d.anim === "run"
         ? ZUNGUEIRA_SPEED * 2.3
@@ -139,8 +179,8 @@ function Npc({
             onHead={
               zung
                 ? (p) => {
-                    // a bacia acompanha a cabeça (mas fica sempre direita)
-                    basin.current?.position.set(p.x, p.y + 0.22, p.z);
+                    // a bacia acompanha o topo da cabeça (mas fica sempre direita)
+                    basin.current?.position.set(p.x, p.y + 0.08, p.z);
                   }
                 : undefined
             }

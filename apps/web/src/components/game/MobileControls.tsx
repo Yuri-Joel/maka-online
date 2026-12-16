@@ -12,8 +12,10 @@ interface MobileControlsProps {
   onBlock?: (down: boolean) => void;
   /** água: comprar à zungueira, dar a um colega ou beber */
   onUse?: () => void;
-  /** destaca o botão de água (zungueira perto ou garrafa na mão) */
+  /** destaca o botão de usar (zungueira perto, objecto perto ou garrafa na mão) */
   useHighlighted?: boolean;
+  /** nome do objecto perto para apanhar */
+  nearWeaponLabel?: string | null;
   /** atirar: true ao premir (começa a carregar), false ao largar (atira) */
   onThrow?: (down: boolean) => void;
   /** tem alguma coisa para atirar */
@@ -35,6 +37,7 @@ export function MobileControls({
   onBlock,
   onUse,
   useHighlighted,
+  nearWeaponLabel,
   onThrow,
   canThrow,
   onSwap,
@@ -164,24 +167,26 @@ export function MobileControls({
       {/* Botões de acção (direita): soco grande, e à volta agarrar, guarda, água e atirar */}
       <div className="fixed bottom-6 right-6 z-20 select-none">
         {onGrab && (
-          <ActionButton label="AGARRA" ariaLabel="Agarrar e projectar" className="absolute -top-20 right-0" onPress={onGrab} />
+          <ActionButton label="MOROTE" ariaLabel="Morote de Jiu-Jitsu (projectar)" className="absolute -top-20 right-0" onPress={onGrab} />
         )}
         {onUse && (
           <button
             type="button"
-            aria-label="Água: comprar, dar ou beber"
+            aria-label={nearWeaponLabel ? `Apanhar ${nearWeaponLabel}` : "Água: comprar, dar ou beber"}
             onTouchStart={(e) => {
               e.preventDefault();
               onUse();
             }}
             onClick={onUse}
             className={`absolute -left-36 bottom-2 flex h-12 w-12 items-center justify-center rounded-full border-4 font-display text-[10px] tracking-wider shadow-xl transition active:scale-95 ${
-              useHighlighted
-                ? "animate-pulse border-accent-yellow bg-sky-500 text-white"
-                : "border-candongueiro-white/70 bg-sky-900/80 text-sky-200"
+              nearWeaponLabel
+                ? "animate-pulse border-accent-yellow bg-amber-500 text-text-dark"
+                : useHighlighted
+                  ? "animate-pulse border-accent-yellow bg-sky-500 text-white"
+                  : "border-candongueiro-white/70 bg-sky-900/80 text-sky-200"
             }`}
           >
-            ÁGUA
+            {nearWeaponLabel ? "PEGAR" : "ÁGUA"}
           </button>
         )}
         {onThrow && (

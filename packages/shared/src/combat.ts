@@ -43,15 +43,15 @@ export const COMBO_WINDOW_MS = 450;
  * Se o adversário também estiver a agarrar nesse momento, as duas pegas anulam-se (os dois ficam atordoados).
  */
 export const GRAB = {
-  range: 1.15,
-  arcDeg: 70,
-  windupMs: 250,
+  range: 2.15,
+  arcDeg: 130,
+  windupMs: 150,
   durationMs: 700,
-  damage: 18,
+  damage: 35,
   /** distância a que o alvo é projectado, na direcção em que o atacante olha */
-  throwDistance: 2.2,
+  throwDistance: 2.6,
   /** quanto tempo o alvo fica no chão */
-  downMs: 1200,
+  downMs: 1400,
   /** atordoamento quando duas pegas se anulam */
   clashStunMs: 300,
 } as const;
@@ -325,7 +325,7 @@ export const LAG_COMP_MAX_MS = 100;
 /** Objecto atirado (ou largado) que ninguém apanha desaparece passado este tempo. */
 export const LOOSE_ITEM_DESPAWN_MS = 45_000;
 /** Raio a que se apanha um objecto do chão (E). */
-export const ITEM_PICKUP_RANGE = 1.6;
+export const ITEM_PICKUP_RANGE = 2.2;
 
 /** Alcance de um arremesso com a carga dada (0..1). */
 export function throwRange(kind: ItemKind, charge: number): number {

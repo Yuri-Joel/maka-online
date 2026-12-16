@@ -31,6 +31,8 @@ export const MSG = {
   shot: "shot",
   /** servidor → cliente: inventário (apanhou, trocou de lugar, largou) — ItemEventSchema */
   item: "item",
+  /** cliente ↔ servidor: chat na sala ou só para a equipa */
+  chat: "chat",
 } as const;
 
 /**
@@ -260,3 +262,26 @@ export type ShotMessage = z.infer<typeof ShotMessageSchema>;
 /** Cliente → servidor: os gráficos deste jogador estão em baixo (o servidor põe menos figurantes a lutar). */
 export const QualityMessageSchema = z.object({ low: z.boolean() });
 export type QualityMessage = z.infer<typeof QualityMessageSchema>;
+
+export const CHAT_MAX_LEN = 160;
+export const ChatChannelSchema = z.enum(["room", "team"]);
+export type ChatChannel = z.infer<typeof ChatChannelSchema>;
+
+/** Cliente → servidor: mensagem de chat na sala ou só para a equipa. */
+export const ChatInputSchema = z.object({
+  text: z.string().trim().min(1).max(CHAT_MAX_LEN),
+  channel: ChatChannelSchema.default("room"),
+});
+export type ChatInput = z.infer<typeof ChatInputSchema>;
+
+/** Servidor → clientes: mensagem de chat validada. */
+export const ChatMessageSchema = z.object({
+  id: z.string(),
+  senderId: z.string(),
+  senderName: z.string(),
+  team: z.enum(TEAMS),
+  channel: ChatChannelSchema,
+  text: z.string(),
+  ts: z.number(),
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;

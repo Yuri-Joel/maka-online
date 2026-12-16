@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@colyseus/sdk": "^0.18.10",
     "@maka/shared": "workspace:*",
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-tabs": "^1.1.13",
@@ -18,8 +19,7 @@
     "nipplejs": "^0.10.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "three": "^0.175.0",
-    "@colyseus/sdk": "^0.18.10"
+    "three": "^0.175.0"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

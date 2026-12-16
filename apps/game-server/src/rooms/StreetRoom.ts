@@ -1,6 +1,8 @@
 import { Room, type Client } from "@colyseus/core";
 import {
   AUTH_COOKIE,
+  ChatInputSchema,
+  type ChatMessage,
   DEFAULT_MAP_ID,
   type MapId,
   BALL_SYNC_HZ,
@@ -122,6 +124,8 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
   /** todos contra todos: quantos chegaram a estar a jogar ao mesmo tempo (o "último de pé" só conta com 2 ou mais) */
   private ffaPeak = 0;
   private police: PoliceForce = createPolice();
+  private lastChatAt = new Map<string, number>();
+  private chatSeq = 0;
 
   /** Tempos de espera (os testes encurtam-nos). */
   static timing = { lobbyMs: LOBBY_COUNTDOWN_MS, squadWaitMs: SQUAD_WAIT_MS, quickFillMs: QUICK_FILL_AFTER_MS };
@@ -246,6 +250,36 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
       if (parsed.success) client.send(MSG.pong, parsed.data);
     });
 
+    // chat da sala ou apenas para a equipa (limitado a 1 msg a cada 500 ms por jogador)
+    this.onMessage(MSG.chat, (client, payload) => {
+      const parsed = ChatInputSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const now = Date.now();
+      if (now - (this.lastChatAt.get(client.sessionId) ?? 0) < 500) return;
+      const p = this.state.players.get(client.sessionId);
+      if (!p || p.bot) return;
+      this.lastChatAt.set(client.sessionId, now);
+
+      const msg: ChatMessage = {
+        id: `c-${++this.chatSeq}`,
+        senderId: client.sessionId,
+        senderName: p.name,
+        team: p.team as Team,
+        channel: this.mode === "ffa" ? "room" : parsed.data.channel,
+        text: parsed.data.text,
+        ts: now,
+      };
+      if (msg.channel === "team") {
+        for (const c of this.clients) {
+          if (this.state.players.get(c.sessionId)?.team === p.team) {
+            c.send(MSG.chat, msg);
+          }
+        }
+      } else {
+        this.broadcast(MSG.chat, msg);
+      }
+    });
+
     this.setPatchRate(TICK_MS);
     this.setSimulationInterval((dt) => this.update(dt), TICK_MS);
   }
@@ -318,6 +352,7 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     if (this.mode === "squads" && this.state.phase === "waiting") this.removeSquad(client.sessionId);
     this.state.players.delete(client.sessionId);
     this.runtime.delete(client.sessionId);
+    this.lastChatAt.delete(client.sessionId);
   }
 
   /** Tira uma sessão antiga da mesma conta: cancela a reconexão pendente ou desliga o cliente. */

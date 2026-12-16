@@ -186,10 +186,12 @@ export function DemoBanner() {
 const LEGEND: Array<[string, string]> = [
   ["W A S D / setas", "andar"],
   ["J", "soco ou golpe com a arma (combo)"],
-  ["L", "agarrar e projectar"],
+  ["L", "morote de jiu-jitsu (agarrar e projectar)"],
   ["Q", "atirar (manter para ir mais longe)"],
   ["Espaço", "defender · levantar o escudo (bidão, tábua)"],
   ["E", "apanhar objecto · comprar ou dar água"],
+  ["V", "mudar visão (Atual / 2ª Pessoa / 1ª Pessoa)"],
+  ["M", "mostrar ou esconder mapa"],
   ["F3", "ver colisões (depuração)"],
   ["F2", "ver desempenho: FPS (depuração)"],
 ];

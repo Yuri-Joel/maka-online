@@ -1,5 +1,5 @@
 "use client";
-import type { MapId } from "@maka/shared";
+import type { GameMode, MapId } from "@maka/shared";
 
 /** Dentro do jogo: convidar amigos para a sala actual, ou partilhar o link. */
 import { useState } from "react";
@@ -7,15 +7,22 @@ import { FriendsPanel } from "@/components/social/FriendsPanel";
 
 export function InviteSheet({
   roomCode,
+  roomId,
+  mode,
   mapId,
   onClose,
 }: {
   roomCode: string;
+  roomId?: string;
+  mode?: GameMode;
   mapId: MapId;
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const link = `${window.location.origin}/jogo?room=${roomCode}${mapId !== "bairro" ? `&map=${mapId}` : ""}`;
+  const ridQuery = roomId ? `&rid=${encodeURIComponent(roomId)}` : "";
+  const modeQuery = mode ? `&mode=${mode}` : "";
+  const mapQuery = mapId !== "bairro" ? `&map=${mapId}` : "";
+  const link = `${window.location.origin}/jogo?room=${roomCode}${ridQuery}${modeQuery}${mapQuery}`;
 
   async function share() {
     const text = `Bora na maka! Entra na minha sala ${roomCode} do Maka Online:`;
@@ -27,6 +34,8 @@ export function InviteSheet({
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
+
+  const waUrl = `https://wa.me/?text=${encodeURIComponent(`Bora na maka! Entra na minha sala ${roomCode}: ${link}`)}`;
 
   return (
     <div className="absolute inset-0 z-40 flex items-start justify-center bg-black/55 p-3 pt-14" onClick={onClose}>
@@ -42,13 +51,23 @@ export function InviteSheet({
             ×
           </button>
         </div>
-        <button
-          type="button"
-          onClick={share}
-          className="mt-3 w-full rounded-xl border-b-4 border-emerald-800 bg-emerald-600 px-4 py-2.5 font-extrabold uppercase tracking-wide text-white active:translate-y-0.5 active:border-b-0"
-        >
-          {copied ? "Link copiado!" : "Partilhar link da sala"}
-        </button>
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            onClick={share}
+            className="flex-1 rounded-xl border-b-4 border-emerald-800 bg-emerald-600 px-4 py-2.5 font-extrabold uppercase tracking-wide text-white active:translate-y-0.5 active:border-b-0"
+          >
+            {copied ? "Link copiado!" : "Partilhar link"}
+          </button>
+          <a
+            href={waUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-xl border-b-4 border-green-900 bg-[#25D366] px-4 py-2.5 text-center font-extrabold uppercase tracking-wide text-[#051024] active:translate-y-0.5 active:border-b-0"
+          >
+            WhatsApp
+          </a>
+        </div>
         <div className="mt-4">
           <FriendsPanel room={{ code: roomCode, mapId }} />
         </div>

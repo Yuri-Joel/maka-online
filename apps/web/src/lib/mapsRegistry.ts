@@ -34,6 +34,34 @@ export const LOBBY_MAP_CARDS: readonly LobbyMapCardInfo[] = [
     badge: "NOVO",
     accentHex: "#E11D48",
   },
+  {
+    id: "viana",
+    name: "Viana",
+    subtitle: "Avenida comercial, oficinas, paragem de candongueiros e becos",
+    badge: "NOVO",
+    accentHex: "#EAB308",
+  },
+  {
+    id: "talatona",
+    name: "Talatona",
+    subtitle: "Prédios urbanos com terraços verdes, viaduto do metro, táxis e asfalto",
+    badge: "CIDADE",
+    accentHex: "#0EA5E9",
+  },
+  {
+    id: "malueca",
+    name: "Malueca",
+    subtitle: "Musseque denso de terra batida, zinco, poças de lama e becos",
+    badge: "MUSSEQUE",
+    accentHex: "#DC2626",
+  },
+  {
+    id: "cazenga",
+    name: "Cazenga",
+    subtitle: "Labirinto com muitos becos estreitos, atalhos e esquinas apertadas",
+    badge: "BECOS",
+    accentHex: "#9333EA",
+  },
 ];
 
 export function isMapId(val: string | null): val is MapId {

@@ -44,6 +44,8 @@ interface LobbyModalProps {
   onOpenChange: (open: boolean) => void;
   nickname: string;
   initialTab?: "create" | "join";
+  initialMode?: GameMode;
+  initialMap?: MapId;
 }
 
 export function LobbyModal({
@@ -51,6 +53,8 @@ export function LobbyModal({
   onOpenChange,
   nickname,
   initialTab = "create",
+  initialMode,
+  initialMap,
 }: LobbyModalProps) {
   const router = useRouter();
   const [tab, setTab] = useState<"create" | "join">(initialTab);
@@ -65,17 +69,32 @@ export function LobbyModal({
   const [selectedMap, setSelectedMap] = useState<MapId>("bairro");
 
   useEffect(() => {
-    if (open) {
+    if (!open) return;
+    let alive = true;
+    Promise.resolve().then(() => {
+      if (!alive) return;
       setTab(initialTab);
       setCreatedCode((prev) => prev || generateRoomCode());
+      if (initialMode) setMode(initialMode);
+      if (initialMap) setSelectedMap(initialMap);
       setCopied(false);
       setJoinError("");
-    }
-  }, [open, initialTab]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open, initialTab, initialMode, initialMap]);
 
   function getInviteUrl(code: string): string {
-    if (typeof window === "undefined") return `/jogo?room=${code}`;
-    return `${window.location.origin}/jogo?room=${code}`;
+    const size =
+      mode === "team"
+        ? `&size=${teamSize}`
+        : mode === "squads"
+          ? `&size=${squadSize}&diff=${difficulty}`
+          : "";
+    const path = `/jogo?room=${code}&mode=${mode}${size}&map=${selectedMap}`;
+    if (typeof window === "undefined") return path;
+    return `${window.location.origin}${path}`;
   }
 
   function handleCopy(code: string) {

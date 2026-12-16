@@ -61,3 +61,47 @@ body {
     var(--candongueiro-white) 28px
   );
 }
+
+/* Fundo de estúdio inspirado em lobby/balneário com iluminação radial royal-blue */
+.studio-backdrop {
+  background:
+    radial-gradient(60% 70% at 72% 45%, rgba(24, 130, 240, 0.72) 0%, rgba(0, 78, 179, 0.42) 48%, transparent 78%),
+    radial-gradient(75% 70% at 15% 85%, rgba(0, 87, 184, 0.32) 0%, transparent 65%),
+    linear-gradient(155deg, #07225a 0%, #041744 55%, #020c27 100%);
+}
+
+/* Variante com foco de estúdio à esquerda (para vista de seleção de peças) */
+.studio-backdrop-left {
+  background:
+    radial-gradient(58% 68% at 28% 45%, rgba(24, 130, 240, 0.72) 0%, rgba(0, 78, 179, 0.42) 48%, transparent 78%),
+    radial-gradient(75% 70% at 85% 85%, rgba(0, 87, 184, 0.28) 0%, transparent 65%),
+    linear-gradient(205deg, #07225a 0%, #041744 55%, #020c27 100%);
+}
+
+/* Quadrado translúcido azul luminoso estilo Fortnite Locker */
+.game-tile {
+  background: linear-gradient(180deg, rgba(102, 174, 255, 0.56) 0%, rgba(44, 117, 224, 0.44) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 8px 20px rgba(2, 12, 39, 0.28);
+}
+.game-tile:hover {
+  background: linear-gradient(180deg, rgba(124, 190, 255, 0.72) 0%, rgba(59, 136, 240, 0.58) 100%);
+}
+
+/* Barra de deslocação discreta para painéis de seleção */
+.studio-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.studio-scroll::-webkit-scrollbar-track {
+  background: rgba(7, 25, 51, 0.45);
+  border-radius: 9999px;
+}
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgba(248, 250, 252, 0.25);
+  border-radius: 9999px;
+}
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 209, 0, 0.65);
+}

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "dev": "node --watch --import tsx --env-file-if-exists=.env src/index.ts",
     "build": "prisma generate && tsup",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "test": "vitest run",

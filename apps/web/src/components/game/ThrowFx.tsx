@@ -14,7 +14,18 @@ import { useMemo, useRef, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { ITEMS, THROW_CHARGE_MS, throwAim, throwRange, type AimCandidate, type ItemKind, type RectLike } from "@maka/shared";
 import { WeaponMesh } from "@/components/game/WeaponProp";
-import { POW_LIFE_MS, SHARD_LIFE_MS, livePows, liveShards } from "@/lib/fx";
+import {
+  BLOOD_BURST_MS,
+  BLOOD_PUDDLE_MS,
+  POW_LIFE_MS,
+  SHARD_LIFE_MS,
+  SLAM_LIFE_MS,
+  liveBloodBursts,
+  liveBloodPuddles,
+  livePows,
+  liveShards,
+  liveSlams,
+} from "@/lib/fx";
 import { flyingPos, projectileStore } from "@/lib/projectiles";
 
 const FLY_HEIGHT = 1.1;
@@ -277,6 +288,178 @@ export function GlassShards() {
           {layout.map((l, k) => (
             <mesh key={k} geometry={geo} material={mat} position={[l.x, 0, l.z]} rotation={[-Math.PI / 2, 0, l.rot]} scale={l.s} />
           ))}
+        </group>
+      ))}
+    </>
+  );
+}
+
+const SLAM_POOL = 6;
+
+/** Onda de choque no chão quando alguém cai de um Morote de Jiu-Jitsu. */
+export function MoroteSlamRings() {
+  const rings = useRef<Array<THREE.Mesh | null>>([]);
+  const mats = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+
+  useFrame(() => {
+    const now = performance.now();
+    const list = liveSlams(now).slice(-SLAM_POOL);
+    for (let i = 0; i < SLAM_POOL; i++) {
+      const m = rings.current[i];
+      const mat = mats.current[i];
+      const slam = list[i];
+      if (!m || !mat) continue;
+      if (!slam || now < slam.t0) {
+        m.visible = false;
+        continue;
+      }
+      const p = (now - slam.t0) / SLAM_LIFE_MS;
+      m.visible = true;
+      m.position.set(slam.x, 0.06, slam.z);
+      const s = 0.55 + p * 2.1;
+      m.scale.set(s, s, 1);
+      mat.opacity = Math.max(0, (1 - p) * 0.85);
+    }
+  });
+
+  return (
+    <>
+      {Array.from({ length: SLAM_POOL }, (_, i) => (
+        <mesh
+          key={i}
+          visible={false}
+          rotation={[-Math.PI / 2, 0, 0]}
+          renderOrder={19}
+          ref={(el) => {
+            rings.current[i] = el;
+          }}
+        >
+          <ringGeometry args={[0.38, 0.62, 24]} />
+          <meshBasicMaterial
+            ref={(el) => {
+              mats.current[i] = el;
+            }}
+            color="#fb923c"
+            transparent
+            opacity={0.8}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+const BLOOD_BURST_POOL = 12;
+const BLOOD_DROPS_PER_BURST = 8;
+const BLOOD_PUDDLE_POOL = 24;
+
+/** Jorros de sangue em 3D + manchas no chão após golpes, cortes, tiros e Morote. */
+export function BloodFx() {
+  const dropMeshes = useRef<Array<THREE.Mesh | null>>([]);
+  const puddleGroups = useRef<Array<THREE.Group | null>>([]);
+  const puddleMats = useRef<Array<THREE.MeshBasicMaterial | null>>([]);
+
+  const dropGeo = useMemo(() => new THREE.SphereGeometry(0.055, 5, 4), []);
+  const dropMat = useMemo(() => new THREE.MeshBasicMaterial({ color: "#dc2626" }), []);
+  const puddleGeo = useMemo(() => new THREE.CircleGeometry(1, 10), []);
+
+  useFrame(() => {
+    const now = performance.now();
+    const bursts = liveBloodBursts(now).slice(-BLOOD_BURST_POOL);
+
+    for (let i = 0; i < BLOOD_BURST_POOL; i++) {
+      const b = bursts[i];
+      for (let d = 0; d < BLOOD_DROPS_PER_BURST; d++) {
+        const mesh = dropMeshes.current[i * BLOOD_DROPS_PER_BURST + d];
+        if (!mesh) continue;
+        if (!b) {
+          mesh.visible = false;
+          continue;
+        }
+        const elapsedS = (now - b.t0) / 1000;
+        const p = (now - b.t0) / BLOOD_BURST_MS;
+        if (p < 0 || p >= 1) {
+          mesh.visible = false;
+          continue;
+        }
+        const seed = b.id * 1.73 + d * 2.39996;
+        const spreadAngle = seed;
+        const radialSpeed = (1.1 + (d % 4) * 0.45) * b.intensity;
+        const vx = Math.cos(spreadAngle) * radialSpeed + b.dx * 2.4 * b.intensity;
+        const vz = Math.sin(spreadAngle) * radialSpeed + b.dz * 2.4 * b.intensity;
+        const vy = (1.6 + (d % 3) * 0.75) * Math.min(1.4, b.intensity);
+        const y = Math.max(0.04, b.y + vy * elapsedS - 0.5 * 9.8 * elapsedS * elapsedS);
+
+        mesh.visible = true;
+        mesh.position.set(b.x + vx * elapsedS, y, b.z + vz * elapsedS);
+        const s = Math.max(0.15, (1 - p * 0.75) * (0.75 + (d % 3) * 0.25));
+        mesh.scale.set(s, s * (y > 0.08 ? 1.25 : 0.45), s);
+      }
+    }
+
+    const puddles = liveBloodPuddles(now).slice(-BLOOD_PUDDLE_POOL);
+    for (let i = 0; i < BLOOD_PUDDLE_POOL; i++) {
+      const grp = puddleGroups.current[i];
+      const mat = puddleMats.current[i];
+      const pud = puddles[i];
+      if (!grp || !mat) continue;
+      if (!pud) {
+        grp.visible = false;
+        continue;
+      }
+      const age = (now - pud.t0) / BLOOD_PUDDLE_MS;
+      if (age < 0 || age >= 1) {
+        grp.visible = false;
+        continue;
+      }
+      grp.visible = true;
+      grp.position.set(pud.x, 0.045, pud.z);
+      grp.rotation.set(0, pud.angle, 0);
+      const grow = Math.min(1, (now - pud.t0) / 140);
+      grp.scale.set(pud.radius * grow, 1, pud.radius * grow * 0.78);
+      mat.opacity = age > 0.7 ? Math.max(0, (1 - age) / 0.3) * 0.78 : 0.78;
+    }
+  });
+
+  return (
+    <>
+      {Array.from({ length: BLOOD_BURST_POOL * BLOOD_DROPS_PER_BURST }, (_, idx) => (
+        <mesh
+          key={`drop-${idx}`}
+          visible={false}
+          geometry={dropGeo}
+          material={dropMat}
+          ref={(el) => {
+            dropMeshes.current[idx] = el;
+          }}
+        />
+      ))}
+      {Array.from({ length: BLOOD_PUDDLE_POOL }, (_, i) => (
+        <group
+          key={`pud-${i}`}
+          visible={false}
+          ref={(el) => {
+            puddleGroups.current[i] = el;
+          }}
+        >
+          <mesh geometry={puddleGeo} rotation={[-Math.PI / 2, 0, 0]} renderOrder={16}>
+            <meshBasicMaterial
+              ref={(el) => {
+                puddleMats.current[i] = el;
+              }}
+              color="#7f1d1d"
+              transparent
+              opacity={0.78}
+              depthWrite={false}
+            />
+          </mesh>
+          <mesh geometry={puddleGeo} position={[0.72, 0, 0.35]} scale={0.38} rotation={[-Math.PI / 2, 0, 0]} renderOrder={16}>
+            <meshBasicMaterial color="#7f1d1d" transparent opacity={0.72} depthWrite={false} />
+          </mesh>
+          <mesh geometry={puddleGeo} position={[-0.65, 0, -0.4]} scale={0.28} rotation={[-Math.PI / 2, 0, 0]} renderOrder={16}>
+            <meshBasicMaterial color="#7f1d1d" transparent opacity={0.68} depthWrite={false} />
+          </mesh>
         </group>
       ))}
     </>

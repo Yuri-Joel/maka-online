@@ -11,7 +11,6 @@ import {
   lockedParts,
   nicknameProblem,
   randomAvatar,
-  resolveLook,
   xpForLevel,
   type AvatarConfig,
   type AvatarPart,
@@ -23,6 +22,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type * as THREE from "three";
 import { Avatar, type AvatarLook, type AvatarState } from "@/components/game/avatar/Avatar";
 import { checkNickname, ensureGuest, getMe, saveAvatar, saveNickname, saveProvince } from "@/lib/api";
+import { avatarLookFromConfig } from "@/lib/avatarLook";
 import { LEVEL_BONUS_EVERY, LEVEL_BONUS_MAX, PROVINCES, levelBonus, type ProvinceId } from "@maka/shared";
 import { TEAM_META, getStoredSession, saveStoredSession } from "@/lib/playerSession";
 
@@ -93,11 +93,10 @@ export default function FighterEditor() {
           : { kind: "bad", text: remote.text ?? NICKNAME_PROBLEM_TEXT.taken };
 
   const level = player?.level ?? 1;
-  const look = useMemo<AvatarLook | null>(() => {
-    if (!cfg) return null;
-    const r = resolveLook(cfg, TEAM_META[team].primaryColor);
-    return { sex: r.sex, shirt: r.shirt, pants: r.pants, shoes: r.shoes, hair: r.hair, skin: r.skin, build: r.build, hat: r.hat };
-  }, [cfg, team]);
+  const look = useMemo<AvatarLook | null>(
+    () => (cfg ? avatarLookFromConfig(cfg, TEAM_META[team].primaryColor) : null),
+    [cfg, team],
+  );
 
   function choose(part: AvatarPart, id: string) {
     if (!cfg) return;

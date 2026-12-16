@@ -5,17 +5,38 @@ import { BAIRRO_MAP, makeRng } from "./bairro";
 import { FILA_MAP } from "./fila";
 import { GOLF2_LAYOUT, GOLF2_MAP } from "./golf2";
 import { ILHA_LAYOUT, ILHA_MAP } from "./ilha";
+import { CAZENGA_MAP, MALUECA_MAP, TALATONA_MAP, VIANA_MAP } from "./luanda";
 import { MAP_IDS, TEST_ARENA_ID, type Lane, type MapDef, type MapId, type Point, type Rect } from "./types";
 
 export * from "./types";
 export type { IlhaLayout, RoofFadeZone } from "./ilha";
 export type { Golf2Layout, Pitch } from "./golf2";
-export { BAIRRO_MAP, FILA_MAP, ILHA_MAP, GOLF2_MAP, ILHA_LAYOUT, GOLF2_LAYOUT, makeRng };
+export {
+  BAIRRO_MAP,
+  FILA_MAP,
+  ILHA_MAP,
+  GOLF2_MAP,
+  VIANA_MAP,
+  TALATONA_MAP,
+  MALUECA_MAP,
+  CAZENGA_MAP,
+  ILHA_LAYOUT,
+  GOLF2_LAYOUT,
+  makeRng,
+};
 
 /** Pontos dos objectos no bairro (o cliente mostra-os antes de chegar o estado). */
 export const BAIRRO_WEAPON_SPAWNS = BAIRRO_MAP.weaponSpawns ?? [];
 
-export const MAPS: Record<MapId, MapDef> = { bairro: BAIRRO_MAP, ilha: ILHA_MAP, golf2: GOLF2_MAP };
+export const MAPS: Record<MapId, MapDef> = {
+  bairro: BAIRRO_MAP,
+  ilha: ILHA_MAP,
+  golf2: GOLF2_MAP,
+  viana: VIANA_MAP,
+  talatona: TALATONA_MAP,
+  malueca: MALUECA_MAP,
+  cazenga: CAZENGA_MAP,
+};
 export const DEFAULT_MAP_ID: MapId = "bairro";
 
 /** Registo: id, nome para o jogador e o desenho (layout) de cada mapa. */
@@ -27,7 +48,7 @@ export interface MapEntry {
 export const MAP_REGISTRY: readonly MapEntry[] = MAP_IDS.map((id) => ({ id, name: MAPS[id].name, layout: MAPS[id] }));
 
 /** Mapas da entrada rápida (um ao acaso). */
-export const QUICK_PLAY_MAPS: readonly MapId[] = ["bairro", "ilha", "golf2"];
+export const QUICK_PLAY_MAPS: readonly MapId[] = ["bairro", "ilha", "golf2", "viana", "talatona", "malueca", "cazenga"];
 export function randomMapId(rand: () => number = Math.random): MapId {
   return QUICK_PLAY_MAPS[Math.floor(rand() * QUICK_PLAY_MAPS.length)] ?? DEFAULT_MAP_ID;
 }

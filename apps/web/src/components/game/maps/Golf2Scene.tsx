@@ -1,23 +1,66 @@
 "use client";
 
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { BALL_RADIUS, BALL_SYNC_HZ, GOLF2_LAYOUT as golf2Layout } from "@maka/shared";
+import { BALL_RADIUS, BALL_SYNC_HZ, GOLF2_LAYOUT as golf2Layout, type LayoutCollider } from "@maka/shared";
+import {
+  concreteTexture,
+  dirtTexture,
+  streetDirtTexture,
+} from "@/components/game/bairro/textures";
+import {
+  KenneyFittedModel,
+  KenneyPropBatch,
+  type KenneyPropPlacement,
+} from "@/components/game/kenney/KenneyAssets";
 import { StaticGeoBuilder } from "./geoMerge";
 
-export const GOLF2_SKY = "#93c5fd";
+export const GOLF2_SKY = "#9fc4e0";
 
 const GOLF2_PALETTE = [
-  "#0057B8", // candongueiro blue
-  "#f4f1ea", // whitewashed
-  "#f59e0b", // ochre yellow
-  "#14b8a6", // turquoise
-  "#e11d48", // vibrant red
-  "#ec4899", // salon pink
-  "#f97316", // orange
-  "#78716c", // unplastered grey cement block
+  "#265985", // azul desbotado de candongueiro
+  "#e2ddd2", // cal gasta
+  "#c98a38", // ocre quente
+  "#2c7e7b", // turquesa desbotada
+  "#9e3b3b", // vermelho tijolo
+  "#b86c79", // rosa velho de salão
+  "#c76b30", // laranja terracota
+  "#78736a", // bloco de cimento à vista
 ];
+
+const KENNEY_BUILDINGS = [
+  "/models/kenney/buildings-suburban/building-type-a.glb",
+  "/models/kenney/buildings-suburban/building-type-d.glb",
+  "/models/kenney/buildings-suburban/building-type-f.glb",
+  "/models/kenney/buildings-industrial/building-a.glb",
+  "/models/kenney/buildings-industrial/building-b.glb",
+] as const;
+
+const BUILDING_TINTS = ["#eadcc8", "#dfd3c2", "#d4dde3", "#e6ceb7"] as const;
+
+function hashStr(s: string): number {
+  let h = 0;
+  for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h;
+}
+
+function frontToRotY(front: "n" | "s" | "e" | "w" | undefined): number {
+  if (front === "n") return Math.PI;
+  if (front === "e") return Math.PI / 2;
+  if (front === "w") return -Math.PI / 2;
+  return 0;
+}
+
+function worldPlane(w: number, d: number, x = 0, z = 0) {
+  const g = new THREE.PlaneGeometry(w, d);
+  const uv = g.getAttribute("uv") as THREE.BufferAttribute;
+  const pos = g.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, pos.getX(i) + x, -pos.getY(i) + z);
+  }
+  return g;
+}
 
 /** Bola vista pelo cliente: posição actual e anterior do estado (10 Hz) e quando chegou a actual. */
 export interface BallView {
@@ -33,87 +76,122 @@ const BALL_STEP_MS = 1000 / BALL_SYNC_HZ;
 
 /**
  * Golf 2: musseque denso ao redor do Campo do Bairro (terra vermelha, balizas, bola chutável,
- * casas de bloco e zinco com pneus/pedras/tanques/antenas no telhado, valas e gambiarras).
- * Colisores, valas, postes e campo vêm de @maka/shared (GOLF2_LAYOUT). A bola é do servidor (física lá, 10 Hz no
- * estado); aqui só se interpola entre as duas últimas posições e se faz rolar.
+ * casas de bloco/zinco e edifícios Kenney 3D, valas com betão, gambiarras e adereços de rua).
  */
-export function Golf2Scene({ ballRef: ballState }: { ballRef?: React.RefObject<BallView> }) {
+export function Golf2Scene({
+  ballRef: ballState,
+  cheap = false,
+}: {
+  ballRef?: React.RefObject<BallView>;
+  cheap?: boolean;
+}) {
   const ballRef = useRef<THREE.Mesh>(null);
   const ballShown = useRef({ x: golf2Layout.ball.start.x, z: golf2Layout.ball.start.z });
   const dustRef = useRef<THREE.Points>(null);
+
+  const tex = useMemo(
+    () => ({
+      dirt: dirtTexture(),
+      street: streetDirtTexture(),
+      concrete: concreteTexture(),
+    }),
+    [],
+  );
+
+  const planeGeos = useMemo(
+    () => ({
+      ground: worldPlane(120, 100),
+      pitch: worldPlane(golf2Layout.pitch.width, golf2Layout.pitch.depth),
+      streets: golf2Layout.streets.map((s) => worldPlane(s.width, s.depth, s.x, s.z)),
+    }),
+    [],
+  );
+
+  // Seleccionar ~30% das casas/negócios maiores para modelos 3D Kenney (com base exacta no colisor)
+  const { kenneyBuildings, skipIds } = useMemo(() => {
+    const out: Array<{ col: LayoutCollider; url: string; rotY: number; tint: string; height: number }> = [];
+    const skip = new Set<string>();
+    for (const c of golf2Layout.colliders) {
+      if (c.kind === "wall") continue;
+      if (c.width < 3.4 || c.depth < 3.4) continue;
+      const h = hashStr(c.id);
+      if (h % 3 !== 0) continue;
+      skip.add(c.id);
+      const url = KENNEY_BUILDINGS[h % KENNEY_BUILDINGS.length]!;
+      out.push({
+        col: c,
+        url,
+        rotY: frontToRotY(c.look?.front),
+        tint: BUILDING_TINTS[(h >> 3) % BUILDING_TINTS.length]!,
+        height: Math.max(3.2, (c.look?.height ?? 3.0) + 0.5),
+      });
+    }
+    return { kenneyBuildings: out, skipIds: skip };
+  }, []);
 
   const { staticGeo, wireGeo } = useMemo(() => {
     const b = new StaticGeoBuilder();
     const wireVerts: number[] = [];
 
     for (const c of golf2Layout.colliders) {
+      if (skipIds.has(c.id)) continue;
       const h = c.look?.height ?? 3.0;
       const colorHex = GOLF2_PALETTE[(c.look?.color ?? 0) % GOLF2_PALETTE.length]!;
 
       if (c.kind === "wall") {
-        b.addBox(c.x, h / 2, c.z, c.width, h, c.depth, "#78716c");
-        // Rebordo superior em cimento
-        b.addBox(c.x, h + 0.04, c.z, c.width + 0.06, 0.08, c.depth + 0.06, "#94a3b8");
+        b.addBox(c.x, h / 2, c.z, c.width, h, c.depth, "#756f66");
+        b.addBox(c.x, h + 0.04, c.z, c.width + 0.06, 0.08, c.depth + 0.06, "#949088");
         continue;
       }
 
-      // Paredes principais
       b.addBox(c.x, h / 2, c.z, c.width, h, c.depth, colorHex);
-      // Rodapé
-      b.addBox(c.x, 0.18, c.z, c.width + 0.05, 0.36, c.depth + 0.05, "#334155");
+      b.addBox(c.x, 0.18, c.z, c.width + 0.05, 0.36, c.depth + 0.05, "#3a3530");
 
-      // Porta virada para a rua
       const front = c.look?.front ?? "s";
-      if (front === "s") b.addBox(c.x, 0.9, c.z + c.depth / 2 + 0.02, 0.85, 1.8, 0.05, "#1e293b");
-      else if (front === "n") b.addBox(c.x, 0.9, c.z - c.depth / 2 - 0.02, 0.85, 1.8, 0.05, "#1e293b");
-      else if (front === "e") b.addBox(c.x + c.width / 2 + 0.02, 0.9, c.z, 0.05, 1.8, 0.85, "#1e293b");
-      else b.addBox(c.x - c.width / 2 - 0.02, 0.9, c.z, 0.05, 1.8, 0.85, "#1e293b");
+      if (front === "s") b.addBox(c.x, 0.9, c.z + c.depth / 2 + 0.02, 0.85, 1.8, 0.05, "#23272e");
+      else if (front === "n") b.addBox(c.x, 0.9, c.z - c.depth / 2 - 0.02, 0.85, 1.8, 0.05, "#23272e");
+      else if (front === "e") b.addBox(c.x + c.width / 2 + 0.02, 0.9, c.z, 0.05, 1.8, 0.85, "#23272e");
+      else b.addBox(c.x - c.width / 2 - 0.02, 0.9, c.z, 0.05, 1.8, 0.85, "#23272e");
 
-      // Telhado de zinco + pedras/pneus a segurar as chapas
-      b.addBox(c.x, h + 0.09, c.z, c.width + 0.3, 0.12, c.depth + 0.3, "#94a3b8", 0, 0.04, 0);
-      b.addBox(c.x - c.width * 0.25, h + 0.2, c.z + 0.4, 0.45, 0.14, 0.45, "#18181b");
+      b.addBox(c.x, h + 0.09, c.z, c.width + 0.3, 0.12, c.depth + 0.3, "#8b9096", 0, 0.04, 0);
+      b.addBox(c.x - c.width * 0.25, h + 0.2, c.z + 0.4, 0.45, 0.14, 0.45, "#1f1f22");
       b.addBox(c.x + c.width * 0.22, h + 0.19, c.z - 0.4, 0.26, 0.16, 0.26, "#57534e");
 
-      // Tanque azul ou bidão em algumas casas + antena parabólica
       if (c.kind === "house" && Math.abs(Math.round(c.x)) % 2 === 0) {
-        b.addCylinder(c.x + c.width * 0.25, h + 0.52, c.z, 0.45, 0.45, 0.72, 8, "#0057B8");
+        b.addCylinder(c.x + c.width * 0.25, h + 0.52, c.z, 0.45, 0.45, 0.72, 8, "#1e4f8a");
       }
       if (c.kind === "house" && Math.abs(Math.round(c.z)) % 3 === 1) {
-        b.addCylinder(c.x - c.width * 0.28, h + 0.45, c.z - c.depth * 0.2, 0.32, 0.08, 0.12, 7, "#e2e8f0", 0.7);
+        b.addCylinder(c.x - c.width * 0.28, h + 0.45, c.z - c.depth * 0.2, 0.32, 0.08, 0.12, 7, "#d6d9de", 0.7);
       }
 
-      // Letreiro pintado à mão nos negócios (Cantina, Cabeleireiro, Igreja, Lava-Carros)
       if (c.look?.sign) {
         const sz = front === "n" ? c.z - c.depth / 2 - 0.05 : c.z + c.depth / 2 + 0.05;
         const sx = front === "e" ? c.x + c.width / 2 + 0.05 : c.x;
-        b.addBox(sx, h - 0.35, sz, front === "e" ? 0.06 : 2.6, 0.48, front === "e" ? 2.4 : 0.06, "#facc15");
+        b.addBox(sx, h - 0.35, sz, front === "e" ? 0.06 : 2.6, 0.48, front === "e" ? 2.4 : 0.06, "#d4a62a");
       }
     }
 
-    // Balizas do Campo do Bairro (ferros metálicos, sem redes)
     const p = golf2Layout.pitch;
     const hw = p.width / 2;
     const gw = p.goalWidth / 2;
     for (const gx of [-hw, hw]) {
-      b.addCylinder(gx, 1.1, -gw, 0.06, 0.06, 2.2, 6, "#e2e8f0");
-      b.addCylinder(gx, 1.1, gw, 0.06, 0.06, 2.2, 6, "#e2e8f0");
-      b.addBox(gx, 2.2, 0, 0.1, 0.1, p.goalWidth, "#e2e8f0");
+      b.addCylinder(gx, 1.1, -gw, 0.06, 0.06, 2.2, 6, "#d8dee6");
+      b.addCylinder(gx, 1.1, gw, 0.06, 0.06, 2.2, 6, "#d8dee6");
+      b.addBox(gx, 2.2, 0, 0.1, 0.1, p.goalWidth, "#d8dee6");
     }
 
-    // Pedras nos cantos do campo
     for (const [cx, cz] of [
       [-hw, -p.depth / 2],
       [hw, -p.depth / 2],
       [-hw, p.depth / 2],
       [hw, p.depth / 2],
     ]) {
-      b.addBox(cx, 0.12, cz, 0.36, 0.22, 0.36, "#f8fafc");
+      b.addBox(cx, 0.12, cz, 0.36, 0.22, 0.36, "#e5e2da");
     }
 
-    // Postes de eletricidade com gambiarras (fios entre postes)
-    const poles: Array<[number, number]> = golf2Layout.poles.map((p) => [p.x, p.z]);
+    const poles: Array<[number, number]> = golf2Layout.poles.map((pt) => [pt.x, pt.z]);
     for (const [px, pz] of poles) {
-      b.addCylinder(px, 2.6, pz, 0.09, 0.12, 5.2, 6, "#475569");
+      b.addCylinder(px, 2.6, pz, 0.09, 0.12, 5.2, 6, "#4d3a2c");
       b.addBox(px, 5.0, pz, 0.7, 0.08, 0.08, "#334155");
     }
     const wirePairs: Array<[number, number]> = [
@@ -135,9 +213,55 @@ export function Golf2Scene({ ballRef: ballState }: { ballRef?: React.RefObject<B
     wGeo.setAttribute("position", new THREE.Float32BufferAttribute(wireVerts, 3));
 
     return { staticGeo: b.build(), wireGeo: wGeo };
+  }, [skipIds]);
+
+  const kenneyProps = useMemo(() => {
+    const barrels: KenneyPropPlacement[] = [];
+    const crates: KenneyPropPlacement[] = [];
+    const tires: KenneyPropPlacement[] = [];
+    const trees: KenneyPropPlacement[] = [];
+    const lights: KenneyPropPlacement[] = [];
+
+    const blocked = (x: number, z: number, r = 0.75) =>
+      golf2Layout.colliders.some(
+        (c) => Math.abs(c.x - x) * 2 < c.width + r * 2 && Math.abs(c.z - z) * 2 < c.depth + r * 2,
+      ) ||
+      (Math.abs(x) < golf2Layout.pitch.width / 2 + 1 && Math.abs(z) < golf2Layout.pitch.depth / 2 + 1);
+
+    for (const p of golf2Layout.poles) {
+      if (!blocked(p.x + 0.5, p.z, 0.4)) {
+        lights.push({ x: p.x + 0.5, z: p.z, rotY: p.z < 0 ? 0 : Math.PI, targetHeight: 4.9 });
+      }
+    }
+
+    for (const [x, z] of [
+      [-13.5, -8.5],
+      [13.5, -8.5],
+      [-13.5, 8.5],
+      [13.5, 8.5],
+      [-22, 11.5],
+      [22, 11.5],
+    ] as const) {
+      if (!blocked(x, z, 0.7)) trees.push({ x, z, targetHeight: 4.3 });
+    }
+
+    for (const [x, z, kind] of [
+      [-12.2, -5.8, "barrel"],
+      [12.2, -5.8, "crate"],
+      [-12.2, 5.8, "crate"],
+      [12.2, 5.8, "barrel"],
+      [-16.5, 0, "tire"],
+      [16.5, 0, "tire"],
+    ] as const) {
+      if (blocked(x, z, 0.55)) continue;
+      if (kind === "barrel") barrels.push({ x, z, targetHeight: 0.92 });
+      else if (kind === "crate") crates.push({ x, z, rotY: 0.4, targetHeight: 0.7 });
+      else tires.push({ x, z, rotY: 0.7, targetHeight: 0.42 });
+    }
+
+    return { barrels, crates, tires, trees, lights };
   }, []);
 
-  // Pneus enterrados à volta do campo como bancos (InstancedMesh)
   const tireBenchRef = useRef<THREE.InstancedMesh>(null);
   const benchPositions = useMemo(() => {
     const pts: Array<[number, number]> = [];
@@ -160,7 +284,6 @@ export function Golf2Scene({ ballRef: ballState }: { ballRef?: React.RefObject<B
     tireBenchRef.current.instanceMatrix.needsUpdate = true;
   }, [benchPositions]);
 
-  // Partículas de poeira ao sol do meio-dia por cima do campo
   const dustGeo = useMemo(() => {
     const count = 90;
     const pos = new Float32Array(count * 3);
@@ -179,8 +302,12 @@ export function Golf2Scene({ ballRef: ballState }: { ballRef?: React.RefObject<B
       staticGeo?.dispose();
       wireGeo.dispose();
       dustGeo.dispose();
+      planeGeos.ground.dispose();
+      planeGeos.pitch.dispose();
+      for (const sg of planeGeos.streets) sg.dispose();
+      for (const t of Object.values(tex)) t.dispose();
     },
-    [staticGeo, wireGeo, dustGeo],
+    [staticGeo, wireGeo, dustGeo, planeGeos, tex],
   );
 
   useFrame(({ clock }, delta) => {
@@ -188,7 +315,6 @@ export function Golf2Scene({ ballRef: ballState }: { ballRef?: React.RefObject<B
       dustRef.current.rotation.y = clock.getElapsedTime() * 0.04;
     }
 
-    // Bola do servidor: interpola entre a posição anterior e a actual (chegam de 100 em 100 ms)
     const view = ballState?.current;
     const bp = ballShown.current;
     let vx = 0;
@@ -205,7 +331,6 @@ export function Golf2Scene({ ballRef: ballState }: { ballRef?: React.RefObject<B
 
     if (ballRef.current) {
       ballRef.current.position.set(bp.x, BALL_RADIUS, bp.z);
-      // rolar: ângulo = distância / raio
       ballRef.current.rotation.z -= (vx * delta) / BALL_RADIUS;
       ballRef.current.rotation.x += (vz * delta) / BALL_RADIUS;
     }
@@ -213,89 +338,108 @@ export function Golf2Scene({ ballRef: ballState }: { ballRef?: React.RefObject<B
 
   return (
     <group>
-      {/* Sol forte do meio-dia */}
-      <hemisphereLight args={["#e0f2fe", "#9a3412", 1.15]} />
-      <directionalLight position={[12, 36, 8]} intensity={1.85} color="#fffbeb" />
+      <hemisphereLight args={["#dbeafe", "#7f3d21", 1.05]} />
+      <directionalLight position={[12, 36, 8]} intensity={1.9} color="#fff4dc" />
 
-      {/* Terra vermelha do Golf 2 */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
-        <planeGeometry args={[120, 100]} />
-        <meshLambertMaterial color="#b95835" />
+      {/* Terra vermelha texturizada do Golf 2 */}
+      <mesh geometry={planeGeos.ground} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
+        {cheap ? (
+          <meshLambertMaterial map={tex.dirt} />
+        ) : (
+          <meshStandardMaterial map={tex.dirt} roughness={0.96} />
+        )}
       </mesh>
 
-      {/* Ruas de terra batida e estrada sul */}
+      {/* Ruas de terra batida */}
       {golf2Layout.streets.map((s, i) => (
         <mesh
           key={i}
+          geometry={planeGeos.streets[i]!}
           rotation={[-Math.PI / 2, 0, 0]}
           position={[s.x, 0.015, s.z]}
         >
-          <planeGeometry args={[s.width, s.depth]} />
-          <meshLambertMaterial color={s.surface === "dirt_road" ? "#8c4a2f" : "#a85233"} />
+          <meshLambertMaterial map={tex.street} color={s.surface === "dirt_road" ? "#9d7f70" : "#b89f8d"} />
         </mesh>
       ))}
 
-      {/* Valas abertas (70% da velocidade) com passagens de betão por cima (velocidade normal) */}
+      {/* Valas abertas e passagens de betão texturizado */}
       {golf2Layout.valas.map((v) => (
         <mesh key={v.id} rotation={[-Math.PI / 2, 0, 0]} position={[v.x, 0.02, v.z]}>
           <planeGeometry args={[v.width, v.depth]} />
-          <meshLambertMaterial color="#292524" />
+          <meshLambertMaterial color="#272321" />
         </mesh>
       ))}
       {golf2Layout.crossings.map((c) => (
         <mesh key={`${c.x}:${c.z}`} position={[c.x, 0.035, c.z]}>
           <boxGeometry args={[c.width, 0.06, c.depth]} />
-          <meshLambertMaterial color="#94a3b8" />
+          <meshLambertMaterial map={tex.concrete} color="#bcb7ad" />
         </mesh>
       ))}
 
-      {/* Campo do Bairro (terra vermelha poeirenta, SEM relva) */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
-        <planeGeometry args={[golf2Layout.pitch.width, golf2Layout.pitch.depth]} />
-        <meshLambertMaterial color="#c96e46" />
+      {/* Campo do Bairro */}
+      <mesh geometry={planeGeos.pitch} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.022, 0]}>
+        <meshLambertMaterial map={tex.street} color="#dfbaa0" />
       </mesh>
 
-      {/* Linhas de cal meio apagadas do campo */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
+      {/* Linhas de cal */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.032, 0]}>
         <planeGeometry args={[0.14, golf2Layout.pitch.depth - 0.6]} />
-        <meshBasicMaterial color="#f8fafc" transparent opacity={0.45} />
+        <meshBasicMaterial color="#e7e5e0" transparent opacity={0.48} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, -golf2Layout.pitch.depth / 2 + 0.3]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.032, -golf2Layout.pitch.depth / 2 + 0.3]}>
         <planeGeometry args={[golf2Layout.pitch.width - 0.6, 0.14]} />
-        <meshBasicMaterial color="#f8fafc" transparent opacity={0.4} />
+        <meshBasicMaterial color="#e7e5e0" transparent opacity={0.42} />
       </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, golf2Layout.pitch.depth / 2 - 0.3]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.032, golf2Layout.pitch.depth / 2 - 0.3]}>
         <planeGeometry args={[golf2Layout.pitch.width - 0.6, 0.14]} />
-        <meshBasicMaterial color="#f8fafc" transparent opacity={0.4} />
+        <meshBasicMaterial color="#e7e5e0" transparent opacity={0.42} />
       </mesh>
 
       {/* Bola chutável */}
       <mesh ref={ballRef} position={[golf2Layout.ball.start.x, BALL_RADIUS, golf2Layout.ball.start.z]}>
         <icosahedronGeometry args={[BALL_RADIUS, 1]} />
-        <meshLambertMaterial color="#f8fafc" />
+        <meshStandardMaterial color="#ebeae4" roughness={0.6} />
       </mesh>
 
-      {/* Poeira no ar por cima do campo */}
       <points ref={dustRef} geometry={dustGeo}>
-        <pointsMaterial color="#fed7aa" size={0.14} transparent opacity={0.55} sizeAttenuation />
+        <pointsMaterial color="#edd1b2" size={0.14} transparent opacity={0.5} sizeAttenuation />
       </points>
 
-      {/* Geometria estática fundida (casas, muros, balizas, postes, tanques, antenas) */}
+      {/* Edifícios e adereços Kenney 3D */}
+      <Suspense fallback={null}>
+        {kenneyBuildings.map(({ col, url, rotY, tint, height }) => (
+          <KenneyFittedModel
+            key={col.id}
+            url={url}
+            position={[col.x, 0, col.z]}
+            width={col.width}
+            height={height}
+            depth={col.depth}
+            rotY={rotY}
+            tint={tint}
+            cheap={cheap}
+          />
+        ))}
+        <KenneyPropBatch url="/models/kenney/roads/light-curved.glb" items={kenneyProps.lights} roughness={0.5} metalness={0.4} cheap={cheap} />
+        <KenneyPropBatch url="/models/kenney/buildings-suburban/tree-large.glb" items={kenneyProps.trees} roughness={0.88} cheap={cheap} />
+        <KenneyPropBatch url="/models/kenney/props/barrel.glb" items={kenneyProps.barrels} roughness={0.62} metalness={0.3} cheap={cheap} />
+        <KenneyPropBatch url="/models/kenney/props/box.glb" items={kenneyProps.crates} roughness={0.85} cheap={cheap} />
+        <KenneyPropBatch url="/models/kenney/vehicles/debris-tire.glb" items={kenneyProps.tires} roughness={0.9} cheap={cheap} />
+      </Suspense>
+
       {staticGeo && (
         <mesh geometry={staticGeo}>
           <meshLambertMaterial vertexColors />
         </mesh>
       )}
 
-      {/* Fios elétricos (gambiarras) */}
       <lineSegments geometry={wireGeo}>
-        <lineBasicMaterial color="#1e293b" />
+        <lineBasicMaterial color="#1c1917" />
       </lineSegments>
 
-      {/* Pneus enterrados como bancos à volta do campo */}
       <instancedMesh ref={tireBenchRef} args={[undefined, undefined, benchPositions.length]}>
         <torusGeometry args={[0.38, 0.14, 6, 10]} />
-        <meshLambertMaterial color="#18181b" />
+        <meshLambertMaterial color="#1d1c1a" />
       </instancedMesh>
     </group>
   );

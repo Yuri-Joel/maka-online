@@ -1,0 +1,4 @@
+Cinevva Character Animation Library (CC0-1.0)
+Source: https://cinevva.com/tools/animations (https://cdn.cinevva.com/rt/clips/1/)
+Original skeleton & motion clips: Quaternius Universal Animation Library / CC0 public domain animations curated by Cinevva.
+License: Creative Commons Zero v1.0 Universal (CC0 1.0) — Public Domain Dedication.

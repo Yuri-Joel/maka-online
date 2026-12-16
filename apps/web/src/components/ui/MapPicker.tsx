@@ -3,10 +3,10 @@
 import type { MapId } from "@maka/shared";
 import { LOBBY_MAP_CARDS } from "@/lib/mapsRegistry";
 
-function MapIllustration({ id }: { id: MapId }) {
+export function MapIllustration({ id, className = "h-14 w-full" }: { id: MapId; className?: string }) {
   if (id === "ilha") {
     return (
-      <svg viewBox="0 0 120 64" className="h-14 w-full rounded-lg border-2 border-candongueiro-navy/40">
+      <svg viewBox="0 0 120 64" className={`${className} rounded-lg border-2 border-candongueiro-navy/40`}>
         {/* Céu pôr-do-sol */}
         <rect width="120" height="34" fill="#fb923c" />
         <circle cx="92" cy="18" r="9" fill="#fde047" />
@@ -28,7 +28,7 @@ function MapIllustration({ id }: { id: MapId }) {
 
   if (id === "golf2") {
     return (
-      <svg viewBox="0 0 120 64" className="h-14 w-full rounded-lg border-2 border-candongueiro-navy/40">
+      <svg viewBox="0 0 120 64" className={`${className} rounded-lg border-2 border-candongueiro-navy/40`}>
         {/* Céu meio-dia */}
         <rect width="120" height="28" fill="#93c5fd" />
         {/* Terra vermelha */}
@@ -48,9 +48,86 @@ function MapIllustration({ id }: { id: MapId }) {
     );
   }
 
+  if (id === "viana") {
+    return (
+      <svg viewBox="0 0 120 64" className={`${className} rounded-lg border-2 border-candongueiro-navy/40`}>
+        <rect width="120" height="28" fill="#8ec5e8" />
+        <rect y="28" width="120" height="36" fill="#a8643a" />
+        <rect x="6" y="10" width="24" height="20" fill="#cbd5e1" />
+        <rect x="34" y="14" width="22" height="16" fill="#eab308" />
+        <rect x="90" y="9" width="24" height="21" fill="#7492a6" />
+        <rect y="45" width="120" height="10" fill="#475569" />
+        <rect x="8" y="49" width="104" height="1" fill="#facc15" />
+        <rect x="40" y="41" width="18" height="8" rx="1.5" fill="#0057B8" />
+        <rect x="40" y="41" width="18" height="2.5" fill="#f8fafc" />
+        <rect x="64" y="41" width="18" height="8" rx="1.5" fill="#0057B8" />
+        <rect x="64" y="41" width="18" height="2.5" fill="#f8fafc" />
+      </svg>
+    );
+  }
+
+  if (id === "talatona") {
+    return (
+      <svg viewBox="0 0 120 64" className={`${className} rounded-lg border-2 border-candongueiro-navy/40`}>
+        <rect width="120" height="28" fill="#8da4be" />
+        <rect y="28" width="120" height="36" fill="#4b525c" />
+        {/* Viaduto do metro */}
+        <rect x="0" y="16" width="54" height="3.5" fill="#3f5c45" />
+        <rect x="6" y="9" width="22" height="7" rx="1" fill="#d8dce0" />
+        <rect x="6" y="13.5" width="22" height="1.5" fill="#2563eb" />
+        {/* Prédios com terraço verde */}
+        <rect x="30" y="10" width="20" height="24" fill="#d9624b" />
+        <rect x="30" y="8" width="20" height="3" fill="#72a13b" />
+        <rect x="56" y="6" width="26" height="28" fill="#f2ede4" />
+        <rect x="56" y="4" width="26" height="3.5" fill="#72a13b" />
+        <rect x="88" y="8" width="24" height="26" fill="#9e2a2b" />
+        {/* Asfalto com faixas brancas e táxi */}
+        <line x1="6" y1="50" x2="114" y2="50" stroke="#f8fafc" strokeWidth="1.2" strokeDasharray="6 4" />
+        <rect x="64" y="42" width="16" height="6.5" rx="1.5" fill="#facc15" />
+      </svg>
+    );
+  }
+
+  if (id === "malueca") {
+    return (
+      <svg viewBox="0 0 120 64" className={`${className} rounded-lg border-2 border-candongueiro-navy/40`}>
+        <rect width="120" height="28" fill="#93c5fd" />
+        <rect y="28" width="120" height="36" fill="#944d2f" />
+        <rect x="6" y="15" width="18" height="15" fill="#d2b48c" />
+        <rect x="5" y="13" width="20" height="3" fill="#7c2d12" />
+        <rect x="28" y="17" width="16" height="13" fill="#c88d74" />
+        <rect x="27" y="15" width="18" height="3" fill="#94a3b8" />
+        <rect x="88" y="14" width="22" height="16" fill="#7da0b5" />
+        <rect x="87" y="12" width="24" height="3" fill="#7c2d12" />
+        <ellipse cx="32" cy="44" rx="14" ry="4" fill="#5b351f" />
+        <ellipse cx="82" cy="52" rx="16" ry="4.5" fill="#5b351f" />
+      </svg>
+    );
+  }
+
+  if (id === "cazenga") {
+    return (
+      <svg viewBox="0 0 120 64" className={`${className} rounded-lg border-2 border-candongueiro-navy/40`}>
+        <rect width="120" height="24" fill="#93c5fd" />
+        <rect y="24" width="120" height="40" fill="#a6653f" />
+        {/* Muitas casas separadas por becos estreitos */}
+        <rect x="4" y="10" width="14" height="16" fill="#d2b48c" />
+        <rect x="22" y="12" width="12" height="14" fill="#c88d74" />
+        <rect x="38" y="10" width="14" height="16" fill="#7da0b5" />
+        <rect x="56" y="13" width="12" height="13" fill="#d4b362" />
+        <rect x="72" y="11" width="14" height="15" fill="#9bb08b" />
+        <rect x="90" y="10" width="12" height="16" fill="#e2dbd0" />
+        <rect x="106" y="12" width="10" height="14" fill="#b87f6d" />
+        {/* Labirinto de becos */}
+        <path d="M20 26 V58 M36 26 V58 M54 26 V58 M70 26 V58 M88 26 V58 M104 26 V58" stroke="#7c3e1d" strokeWidth="2.5" />
+        <path d="M4 37 H116 M4 49 H116" stroke="#7c3e1d" strokeWidth="2.5" />
+      </svg>
+    );
+  }
+
   if (id === "bairro") {
     return (
-      <svg viewBox="0 0 120 64" className="h-14 w-full rounded-lg border-2 border-candongueiro-navy/40">
+      <svg viewBox="0 0 120 64" className={`${className} rounded-lg border-2 border-candongueiro-navy/40`}>
         {/* Céu */}
         <rect width="120" height="28" fill="#7dd3fc" />
         {/* Terra batida */}
@@ -102,7 +179,7 @@ export function MapPicker({
         )}
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
         {LOBBY_MAP_CARDS.map((card) => {
           const active = value === card.id;
           return (

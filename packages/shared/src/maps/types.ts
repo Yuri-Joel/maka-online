@@ -124,7 +124,7 @@ export interface WeaponSpawn {
 }
 
 /** Mapas que se jogam. (A fila da água saiu do jogo; ficou só como arena interna dos testes: TEST_ARENA_ID.) */
-export const MAP_IDS = ["bairro", "ilha", "golf2"] as const;
+export const MAP_IDS = ["bairro", "ilha", "golf2", "viana", "talatona", "malueca", "cazenga"] as const;
 export type MapId = (typeof MAP_IDS)[number];
 /** Id da arena dos testes (FILA_MAP): não é um mapa jogável. */
 export const TEST_ARENA_ID = "arena";

@@ -11,12 +11,12 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { makeRng, type MapDef, type Obstacle, type Point } from "@maka/shared";
 
 export const WALL_COLORS = [
-  "#e8c9a0", "#f0e6d2", "#9fc5d8", "#e6a88a", "#f2d16b", "#b9d6a8",
-  "#d9d9d9", "#d69a85", "#8fb3c9", "#e3bdd2", "#f5f0e6", "#cfc3a3",
+  "#d2b48c", "#dfd5c2", "#7da0b5", "#c88d74", "#d4b362", "#9bb08b",
+  "#c6c3bb", "#b87f6d", "#7492a6", "#c29aa7", "#e2dbd0", "#b6aa90",
 ];
-const BARRADO_COLORS = ["#7a2e22", "#2f5d40", "#25456b", "#5a3a2a", "#4a4a4a", "#6b5a2a"];
-const DOOR_COLORS = ["#3b3f45", "#6b2d2d", "#2d4a6b", "#4f5b2d", "#7a7a7a", "#1f6b6b"];
-const KIOSK_COLORS = ["#e8701a", "#d62828", "#2a9d4b", "#1d6fd1", "#f2c200", "#8e44ad", "#0e9aa7", "#c2185b"];
+const BARRADO_COLORS = ["#662a20", "#2d4c39", "#243d59", "#4f3426", "#3f4144", "#594b28"];
+const DOOR_COLORS = ["#31363c", "#592828", "#273f59", "#444e2b", "#646669", "#1e5355"];
+const KIOSK_COLORS = ["#c76123", "#aa2a2a", "#2b7a44", "#225a9c", "#cca226", "#6f3c80", "#1b7882", "#9c2754"];
 
 /** Sol da tarde, a vir de noroeste: as sombras no chão vão para sudeste. */
 export const SUN_DIR = new THREE.Vector3(-0.55, 1, -0.35).normalize();
@@ -108,7 +108,7 @@ export interface BairroGeometry {
 /** Triângulos do lote "solid" por parte, do último buildBairroGeometry (para medir). */
 export const BAIRRO_STATS: { solidTris: Record<string, number> } = { solidTris: {} };
 
-export function buildBairroGeometry(map: MapDef): BairroGeometry {
+export function buildBairroGeometry(map: MapDef, skipObstacleIds?: ReadonlySet<string>): BairroGeometry {
   const plaster = new Batch();
   const block = new Batch();
   const zinc = new Batch();
@@ -127,7 +127,13 @@ export function buildBairroGeometry(map: MapDef): BairroGeometry {
     before = now;
   };
   const houses = map.obstacles.filter((o) => o.kind === "house");
-  for (const o of houses) house(o, { plaster, block, zinc, solid, shadows }, r);
+  for (const o of houses) {
+    if (skipObstacleIds?.has(o.id)) {
+      houseShadowOnly(o, shadows, r);
+      continue;
+    }
+    house(o, { plaster, block, zinc, solid, shadows }, r);
+  }
   mark("casas");
   for (const o of outskirts(map, r)) house(o, { plaster, block, zinc, solid, shadows }, r, false);
   mark("arredores");
@@ -165,6 +171,23 @@ interface HouseBatches {
   zinc: Batch;
   solid: Batch;
   shadows: Batch;
+}
+
+/** Sombra no chão para casas substituídas por modelos Kenney 3D. */
+function houseShadowOnly(o: Obstacle, shadows: Batch, r: () => number) {
+  const h = o.look?.height ?? r() * 0 + 2.8;
+  const sx = -SUN_DIR.x / SUN_DIR.y;
+  const sz = -SUN_DIR.z / SUN_DIR.y;
+  const len = Math.min(h, 3.5);
+  shadows.box(
+    o.width + len * Math.abs(sx),
+    0.01,
+    o.depth + len * Math.abs(sz),
+    o.x + (sx * len) / 2,
+    0.02,
+    o.z + (sz * len) / 2,
+    "#000000",
+  );
 }
 
 /** detail: portas, janelas, degraus, pedras e antenas. As casas de fora do muro (só se vêem de longe) vão sem. */
