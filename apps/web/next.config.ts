@@ -36,6 +36,9 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  //llll
+  output: "export",
+images: { unoptimized: true },
 };
 
 export default nextConfig;
