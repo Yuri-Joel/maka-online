@@ -65,6 +65,8 @@ interface GameHudProps {
   playerCount: number;
   hp?: number;
   lives?: number;
+  /** vidas infinitas: uma barra só (a energia desta vida) e "∞" */
+  infiniteLives?: boolean;
   heat?: number;
   policeActive?: boolean;
   policeCount?: number;
@@ -134,6 +136,7 @@ export function GameHud({
   playerCount,
   hp = HP_PER_LIFE,
   lives = MAX_LIVES,
+  infiniteLives = false,
   heat = 0,
   policeActive = false,
   policeCount = 5,
@@ -246,8 +249,23 @@ export function GameHud({
             {/* Faixa dourada inclinada com vidas + HP + KOs */}
             <div className="-skew-x-12 border-y-2 border-white/60 bg-gradient-to-r from-[#FFD100] via-[#f5b800] to-[#ea8c00] py-1 pl-4 pr-3 shadow">
               <div className="skew-x-12 flex items-center gap-2">
-                <div className="flex items-center gap-1" aria-label={`${lives} vidas, ${hp} de vida`}>
-                  {Array.from({ length: MAX_LIVES }, (_, i) => {
+                <div
+                  className="flex items-center gap-1"
+                  aria-label={infiniteLives ? `vidas infinitas, ${hp} de vida` : `${lives} vidas, ${hp} de vida`}
+                >
+                  {infiniteLives && <span className="font-display text-sm leading-none text-text-dark">∞</span>}
+                  {Array.from({ length: infiniteLives ? 1 : MAX_LIVES }, (_, i) => {
+                    if (infiniteLives) {
+                      const fill = Math.max(0, Math.min(100, (hp / HP_PER_LIFE) * 100));
+                      return (
+                        <span key={i} className="h-2.5 w-20 overflow-hidden rounded-xs bg-[#071933]/45 sm:w-28">
+                          <span
+                            className={`block h-full transition-[width] duration-150 ${fill <= 30 ? "bg-accent-red" : "bg-emerald-500"}`}
+                            style={{ width: `${fill}%` }}
+                          />
+                        </span>
+                      );
+                    }
                     const fill =
                       i < lives - 1
                         ? 100

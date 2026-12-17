@@ -121,6 +121,8 @@ export class StreetState extends Schema {
   @type("boolean") policeActive = false;
   /** nível da polícia na rua (1 polícia, 2 SIC, 3 militares; 0 sem polícia) */
   @type("uint8") policeTier = 0;
+  /** vidas infinitas (cai-se e volta-se; a partida dura sempre os 5 minutos) */
+  @type("boolean") infiniteLives = true;
   /** o PROCURADO ("" sem polícia) */
   @type("string") wantedId = "";
   @type("uint32") countdownMs = 0;

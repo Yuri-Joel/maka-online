@@ -3,7 +3,10 @@
  *  - team: equipa contra equipa (3 a 6 por equipa). Contagem de 60 s; se no fim uma equipa não tiver
  *    TEAM_MIN_PLAYERS, a sala passa a todos contra todos e avisa toda a gente.
  *  - ffa: todos contra todos, até 12, entrada rápida em qualquer sala aberta.
- *  - squads: 1 contra 1, cada um com um esquadrão de bots (2 a 5, o mesmo dos dois lados).
+ *  - squads: até SQUAD_MAX_LEADERS jogadores, cada um com o seu esquadrão de bots (2 a 5, o mesmo para todos),
+ *    todos contra todos (cada esquadrão é um lado: o servidor dá-lhe um crewId "esq-N" e o nome do líder).
+ * Vidas (`lives`): "infinite" (o padrão: cai-se e volta-se, a partida dura sempre os 5 minutos) ou "limited"
+ * (MAX_LIVES, sem vidas fica-se fora; pode acabar antes por último de pé / todos presos).
  * Todas as partidas duram 5 minutos e ganha quem fizer mais KOs (em equipa conta o total da equipa);
  * no empate ganha quem sofreu menos KOs.
  */
@@ -20,14 +23,19 @@ export const PLAYABLE_MODES = ["crews", "ffa", "squads"] as const satisfies read
 export const MODE_LABEL: Record<GameMode, string> = {
   team: "Equipa contra equipa",
   ffa: "Todos contra todos",
-  squads: "1 contra 1 com esquadrões",
+  squads: "Esquadrões",
   crews: "Grupo contra grupo",
 };
 
-/** Lutam todos contra todos (os do mesmo grupo do mesmo lado)? (ffa e grupo contra grupo) */
+/** Lutam todos contra todos (os do mesmo grupo, ou do mesmo esquadrão, do mesmo lado)? */
 export function isFreeForAll(mode: GameMode): boolean {
-  return mode === "ffa" || mode === "crews";
+  return mode === "ffa" || mode === "crews" || mode === "squads";
 }
+
+/** Vidas: infinitas (o padrão; a partida dura sempre os 5 minutos) ou limitadas (MAX_LIVES). */
+export const LIVES_MODES = ["infinite", "limited"] as const;
+export type LivesMode = (typeof LIVES_MODES)[number];
+export const DEFAULT_LIVES_MODE: LivesMode = "infinite";
 
 // ---------------------------------------------------------------- grupo contra grupo (modo amigos)
 
@@ -103,12 +111,17 @@ export function levelBand(level: number): number {
   return Math.max(0, Math.floor((level - 1) / 5));
 }
 
-// ---------------------------------------------------------------- esquadrões (1 contra 1 com bots)
+// ---------------------------------------------------------------- esquadrões (até 4 jogadores, cada um com bots)
+
+/** jogadores (líderes) por sala de esquadrões */
+export const SQUAD_MAX_LEADERS = 4;
+/** com 2 jogadores, a partida começa daqui a isto (para dar tempo aos outros); com 4, começa já */
+export const SQUAD_START_AFTER_MS = 10_000;
 
 export const SQUAD_SIZE_MIN = 2;
 export const SQUAD_SIZE_MAX = 5;
 export const SQUAD_SIZE_DEFAULT = 3;
-/** se o segundo jogador não entrar neste tempo, um líder bot toma o lugar dele */
+/** se ninguém mais entrar neste tempo, um líder bot fica com o lugar do adversário */
 export const SQUAD_WAIT_MS = 30_000;
 export const BOT_RESPAWN_MS = 10_000;
 /**
@@ -156,6 +169,7 @@ export const RoomModeOptionsSchema = z.object({
   teamSize: z.int().min(TEAM_SIZE_MIN).max(TEAM_SIZE_MAX).optional(),
   squadSize: z.int().min(SQUAD_SIZE_MIN).max(SQUAD_SIZE_MAX).optional(),
   difficulty: z.enum(BOT_DIFFICULTIES).optional(),
+  lives: z.enum(LIVES_MODES).optional(),
 });
 
 // ---------------------------------------------------------------- pontuação

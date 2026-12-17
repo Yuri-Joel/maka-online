@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ARREST_MS,
+  POLICE_JAIL_MS,
+  SQUAD_MAX_LEADERS,
   CREW_MAX_JOINED,
   CREW_MAX_OWNED,
   CREWS_MIN_CREWS,
@@ -119,8 +121,8 @@ export default function HelpPage() {
         <H2 id="objectivo">O OBJECTIVO</H2>
         <P>
           Partidas de {minutes} minutos, até {MAX_PLAYERS} lutadores, na rua. Derruba os rivais (KO), não fiques no chão
-          e não deixes a polícia apanhar-te. Ganha quem fizer mais KOs (ou o lado que ficar de pé). Empate em KOs: ganha
-          quem caiu menos vezes.
+          e não deixes a polícia apanhar-te. As vidas são infinitas: cais e voltas, e a partida dura sempre os {minutes}{" "}
+          minutos. Ganha quem fizer mais KOs. Empate em KOs: ganha quem caiu menos vezes.
         </P>
 
         <H2 id="controlos">CONTROLOS</H2>
@@ -155,9 +157,11 @@ export default function HelpPage() {
             grupo com mais KOs somados. Sem grupo não se entra.
           </Li>
           <Li>
-            <strong className="text-candongueiro-white">Esquadrões.</strong> Tu contra outro jogador, cada um com {SQUAD_SIZE_MIN} a{" "}
-            {SQUAD_SIZE_MAX} bots. Dás ordens com 1, 2 e 3. Os bots voltam 10 s depois de caírem. Se o outro não chegar em
-            30 s, entra um líder bot; quando ele chegar, fica com o lugar do bot.
+            <strong className="text-candongueiro-white">Esquadrões.</strong> Até {SQUAD_MAX_LEADERS} jogadores, cada um com{" "}
+            {SQUAD_SIZE_MIN} a {SQUAD_SIZE_MAX} bots, todos contra todos (cada esquadrão tem a sua cor). Dás ordens com 1, 2
+            e 3. Os bots voltam 10 s depois de caírem. Com 2 ou 3 jogadores começa daqui a pouco; com {SQUAD_MAX_LEADERS},
+            começa logo. Quem chegar com o código a meio da partida entra com o seu esquadrão. Se estiveres sozinho 30 s,
+            entra um líder bot; o primeiro amigo que chegar fica com o lugar dele.
           </Li>
           <Li>
             <strong className="text-candongueiro-white">Salas com código.</strong> Cria uma sala e manda o código (ou o
@@ -184,8 +188,8 @@ export default function HelpPage() {
         <H2 id="vidas">VIDAS, KOS E AURA</H2>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <Li>
-            Tens {MAX_LIVES} vidas de {HP_PER_LIFE} de energia. Ao perder uma vida cais (KO) e levantas-te; sem vidas, ficas
-            de fora até ao fim.
+            As vidas são infinitas: cada vida tem {HP_PER_LIFE} de energia; ao perdê-la cais (KO) e voltas a seguir. Nunca
+            ficas de fora da partida.
           </Li>
           <Li>Defender (Espaço) reduz muito o dano à frente, mas um agarrão passa a defesa.</Li>
           <Li>
@@ -261,13 +265,14 @@ export default function HelpPage() {
           <Li>A barra de MAKA (em cima) sobe com cada golpe e com os tiros, e desce devagar quando a rua acalma.</Li>
           <Li>
             Aos 100% chega a polícia, atrás do PROCURADO (quem mais bateu). Os agentes batem em todos e prendem quem estiver
-            no chão ou com pouca energia: {ARREST_MS / 1000} s agarrado e estás preso (fora da partida).
+            no chão ou com pouca energia: {ARREST_MS / 1000} s agarrado e estás preso. Preso, ou derrubado por um agente,
+            ficas {POLICE_JAIL_MS / 1000} s fora e depois voltas ao jogo.
           </Li>
           <Li>Os agentes correm um pouco menos do que tu: se fugires a sério (sem te encurralares), escapas.</Li>
           <Li>Um golpe no agente solta quem ele está a prender. Derrubar um agente dá XP, mas traz reforços.</Li>
           <Li>
             <strong className="text-candongueiro-white">Resgate:</strong> o preso fica com o agente que o prendeu. Se
-            alguém derrubar esse agente, o preso volta ao jogo ali mesmo. Salva os teus kambas!
+            alguém derrubar esse agente, o preso volta ao jogo ali mesmo, sem esperar. Salva os teus kambas!
           </Li>
           <Li>
             <strong className="text-candongueiro-white">Muito alvoroço?</strong> Se derrubarem agentes ou o MAKA ficar
@@ -275,7 +280,7 @@ export default function HelpPage() {
             depois os <strong>militares</strong> (verde tropa, todos armados). Os armados disparam de longe e vêm
             prender-te quando estiveres fraco.
           </Li>
-          <Li>A polícia vai-se embora quando o MAKA baixa. Se todos forem presos, a partida acaba.</Li>
+          <Li>A polícia vai-se embora quando o MAKA baixa.</Li>
         </ul>
 
         <H2 id="rua">FIGURANTES E CARROS</H2>

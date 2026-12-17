@@ -50,7 +50,12 @@ describe("quem ganha", () => {
     });
     expect(ffaResult([line("a", "red", 2, 1), line("b", "blue", 2, 1)])).toEqual({ winner: "draw" });
     expect(ffaResult([])).toEqual({ winner: "draw" });
-    expect(matchResult("squads", [line("a", "red", 1, 0), line("b", "blue", 0, 1)])).toEqual({ winner: "red" });
+    // esquadrões: cada esquadrão é um lado (crewId "esq-N"); somam-se os KOs do líder e dos bots
+    const sq = (id: string, esq: string, kos: number) => ({ ...line(id, "red", kos, 0), crewId: esq, crew: esq });
+    expect(matchResult("squads", [sq("a", "esq-1", 1), sq("a1", "esq-1", 2), sq("b", "esq-2", 2), sq("c", "esq-3", 0)])).toMatchObject({
+      winner: "crew",
+      winnerCrewId: "esq-1",
+    });
   });
 });
 

@@ -53,6 +53,8 @@ export function card(p: PlayerRecord): PlayerCard {
 
 const other = (r: FriendshipRow, me: string) => (r.requesterId === me ? r.addresseeId : r.requesterId);
 const IdParams = z.object({ id: z.string().min(1).max(64) });
+/** ligações de tempo real por conta (separadores abertos) */
+const MAX_SOCKETS_PER_PLAYER = 5;
 
 export async function registerFriends(app: FastifyInstance, { friends, presence, readClaims }: FriendsDeps) {
   /** sockets abertos neste processo, por jogador */
@@ -245,10 +247,19 @@ export async function registerFriends(app: FastifyInstance, { friends, presence,
     let set = sockets.get(me);
     const first = !set;
     if (!set) sockets.set(me, (set = new Set()));
+    // poucos separadores por conta (cada ligação gasta memória); o mais antigo sai
+    if (set.size >= MAX_SOCKETS_PER_PLAYER) {
+      const oldest = set.values().next().value;
+      if (oldest) {
+        set.delete(oldest);
+        oldest.close(4002, "too_many_tabs");
+      }
+    }
     set.add(socket);
     await presence.touchOnline(me);
     if (first) await presence.publish({ kind: "presence", playerId: me });
 
+    let lastBeat = 0;
     socket.on("message", (raw: Buffer) => {
       let data: unknown;
       try {
@@ -256,7 +267,13 @@ export async function registerFriends(app: FastifyInstance, { friends, presence,
       } catch {
         return;
       }
-      if (ClientRealtimeSchema.safeParse(data).success) void presence.touchOnline(me);
+      // no máximo um sinal de vida a cada 5 s conta (o browser manda a cada 20 s; mais é abuso e gasta o Redis)
+      const t = Date.now();
+      if (t - lastBeat < 5_000) return;
+      if (ClientRealtimeSchema.safeParse(data).success) {
+        lastBeat = t;
+        void presence.touchOnline(me);
+      }
     });
     socket.on("close", () => {
       const s = sockets.get(me);

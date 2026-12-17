@@ -20,6 +20,7 @@ import {
   onRoad,
   type InputMessageIn,
   type MatchResultsBody,
+  crewColor,
 } from "@maka/shared";
 import { signPlayerToken } from "@maka/shared/server";
 
@@ -33,7 +34,7 @@ let server: Server;
 beforeAll(async () => {
   const { StreetRoom } = await import("../src/rooms/StreetRoom");
   server = new Server({ transport: new WebSocketTransport(), greet: false });
-  StreetRoom.timing = { lobbyMs: 0, squadWaitMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
+  StreetRoom.timing = { lobbyMs: 0, squadWaitMs: 0, squadStartMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
   // sem figurantes (contam-se jogadores); há um teste próprio para eles
   StreetRoom.crowdSize = 0;
   server.define(ROOM_NAME, StreetRoom).filterBy(["roomCode", "mode", "public", "band"]);
@@ -333,7 +334,7 @@ describe("StreetRoom", () => {
   describe("modos", () => {
     it("equipas sem gente suficiente: no fim da contagem passa a todos contra todos e avisa", async () => {
       const { StreetRoom } = await import("../src/rooms/StreetRoom");
-      StreetRoom.timing = { lobbyMs: 400, squadWaitMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
+      StreetRoom.timing = { lobbyMs: 400, squadWaitMs: 0, squadStartMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
       try {
         const a = await (await clientFor("u-mode-a")).joinOrCreate(ROOM_NAME, { roomCode: "MDTEAM", mode: "team", teamSize: 3 });
         const notices: Array<{ kind: string; text: string }> = [];
@@ -351,7 +352,7 @@ describe("StreetRoom", () => {
         await a.leave();
         await b.leave();
       } finally {
-        StreetRoom.timing = { lobbyMs: 0, squadWaitMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
+        StreetRoom.timing = { lobbyMs: 0, squadWaitMs: 0, squadStartMs: 0, quickFillMs: 10_000, crewsStartMs: 0 };
       }
     });
 
@@ -410,6 +411,40 @@ describe("StreetRoom", () => {
       expect(now.some((p) => p.leaderId === chefe.id)).toBe(false);
       await b.leave();
       await a.leave();
+    });
+
+    it("esquadrões: até 4 jogadores, cada esquadrão é um lado com a sua cor; vidas infinitas", async () => {
+      type SP = P & { bot: boolean; leaderId: string; crewId: string; crewName: string };
+      const opts = { roomCode: "SQUAD4", mode: "squads", squadSize: 2 };
+      const a = await (await clientFor("u-sq4-a", "Aaa")).joinOrCreate(ROOM_NAME, opts);
+      const b = await (await clientFor("u-sq4-b", "Bbb")).join(ROOM_NAME, { roomCode: "SQUAD4" });
+      const c = await (await clientFor("u-sq4-c", "Ccc")).join(ROOM_NAME, { roomCode: "SQUAD4" });
+      const st = () => a.state as { phase: string; infiniteLives: boolean; players: Map<string, SP> };
+      await until(() => st().phase === "playing" && st().players.size === 9);
+      expect(st().infiniteLives).toBe(true);
+      const all = [...st().players.values()];
+      const leaders = all.filter((p) => !p.bot);
+      expect(new Set(leaders.map((p) => p.crewId)).size).toBe(3);
+      expect(new Set(leaders.map((p) => crewColor(p.crewId))).size).toBe(3);
+      for (const l of leaders) {
+        const mine = all.filter((p) => p.leaderId === l.id);
+        expect(mine).toHaveLength(2);
+        expect(mine.every((p) => p.crewId === l.crewId && p.crewName === l.name)).toBe(true);
+      }
+      // o quarto chega a meio: entra com o seu esquadrão; o quinto já não cabe
+      const d = await (await clientFor("u-sq4-d", "Ddd")).join(ROOM_NAME, { roomCode: "SQUAD4" });
+      await until(() => st().players.size === 12);
+      await expect((await clientFor("u-sq4-e")).join(ROOM_NAME, { roomCode: "SQUAD4" })).rejects.toThrow();
+      for (const r of [a, b, c, d]) await r.leave();
+    });
+
+    it("vidas: infinitas por omissão; 'limited' só se quem cria pedir", async () => {
+      const a = await (await clientFor("u-lives-a")).joinOrCreate(ROOM_NAME, { roomCode: "VDAS22" });
+      const b = await (await clientFor("u-lives-b")).joinOrCreate(ROOM_NAME, { roomCode: "VDAS33", lives: "limited" });
+      await until(() => (a.state as { infiniteLives: boolean }).infiniteLives === true);
+      await until(() => (b.state as { infiniteLives: boolean }).infiniteLives === false);
+      await a.leave();
+      await b.leave();
     });
 
     it("entrada rápida: salas abertas juntam-se; salas com código ficam de fora", async () => {

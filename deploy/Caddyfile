@@ -1,0 +1,36 @@
+# O Caddy pede e renova sozinho os certificados (https) dos dois endereços.
+# Os registos A no cPanel (api e jogo) têm de apontar para o IP do EC2 ANTES de arrancar.
+# O domínio sem www (makaonline.ao) NÃO vem para aqui: fica na urbhost (email, cPanel) e reencaminha para www no cPanel.
+
+(seguranca) {
+	header {
+		# só https daqui para a frente (1 ano)
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	# pedidos grandes não têm razão de ser (o maior é a aparência do lutador)
+	request_body {
+		max_size 256KB
+	}
+}
+
+api.{$DOMAIN} {
+	import seguranca
+	encode gzip
+	# só para o servidor de jogo, que fala com a api pela rede interna do Docker: de fora não se chega
+	respond /internal/* 404
+	reverse_proxy api:4100
+}
+
+# servidor das partidas (WebSocket: o Caddy passa-o sozinho)
+jogo.{$DOMAIN} {
+	import seguranca
+	reverse_proxy game:2567 {
+		# o IP do jogador é o que o Caddy escreve no X-Forwarded-For; estes viriam do browser (falsificáveis)
+		header_up -X-Real-IP
+		header_up -X-Client-IP
+	}
+}

@@ -1,0 +1,15 @@
+# o contexto do Docker é a raiz do repositório: só vai o que a imagem dos servidores precisa
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/.env
+**/.env.*
+!**/.env.example
+apps/api/src/generated
+apps/web/*
+!apps/web/package.json
+tools
+docs
+deploy/backups
+.git

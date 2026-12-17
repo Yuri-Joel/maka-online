@@ -46,7 +46,7 @@ const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i)
 const MODE_OPTIONS: readonly { id: LobbyMode; title: string; subtitle: string; tag: string }[] = [
   { id: "quick", title: "Jogo Rápido", subtitle: "Todos contra todos · Entrada imediata", tag: "PÚBLICO" },
   { id: "crew", title: "Grupo contra Grupo", subtitle: "Modo amigos: o teu grupo contra os rivais", tag: "AMIGOS" },
-  { id: "squads", title: "Esquadrões", subtitle: "1 contra 1 com esquadrão de bots", tag: "TÁTICO" },
+  { id: "squads", title: "Esquadrões", subtitle: "Até 4 jogadores, cada um com os seus bots", tag: "TÁTICO" },
 ];
 
 const POSES: readonly { id: AvatarAnim; label: string }[] = [

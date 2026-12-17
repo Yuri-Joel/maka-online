@@ -171,3 +171,29 @@ describe("api", () => {
     expect(decodeLook(claims?.look)).toEqual(look);
   });
 });
+
+describe("segurança", () => {
+  it("limite por IP: criar contas a mais dá 429 com Retry-After; outra IP continua", async () => {
+    const app = await buildApp({ env, ...deps(), logger: false, rateLimit: true });
+    const guest = (ip: string) => app.inject({ method: "POST", url: "/auth/guest", payload: {}, remoteAddress: ip });
+    for (let i = 0; i < 60; i++) expect((await guest("10.0.0.1")).statusCode).toBe(201);
+    const blocked = await guest("10.0.0.1");
+    expect(blocked.statusCode).toBe(429);
+    expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
+    expect((await guest("10.0.0.2")).statusCode).toBe(201);
+    // o /health nunca é limitado
+    expect((await app.inject({ method: "GET", url: "/health", remoteAddress: "10.0.0.1" })).statusCode).toBe(200);
+  });
+
+  it("corpo grande demais é recusado (413)", async () => {
+    const app = await buildApp({ env, ...deps(), logger: false });
+    const res = await app.inject({ method: "POST", url: "/auth/guest", payload: { nickname: "x".repeat(100 * 1024) } });
+    expect(res.statusCode).toBe(413);
+  });
+
+  it("tempo real (/ws): outro site não abre a ligação com o cookie do jogador", async () => {
+    const app = await buildApp({ env, ...deps(), logger: false });
+    const res = await app.inject({ method: "GET", url: "/ws", headers: { origin: "https://site-mau.example" } });
+    expect(res.statusCode).toBe(403);
+  });
+});

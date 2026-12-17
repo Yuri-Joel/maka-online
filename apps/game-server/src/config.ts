@@ -11,6 +11,15 @@ const EnvSchema = z.object({
     .string()
     .optional()
     .transform((v) => (v ? v : undefined)),
+  /** fila de espera (admission.ts): acima disto quem chega espera */
+  MAX_ROOMS: z.coerce.number().int().positive().default(60),
+  MAX_PLAYERS_TOTAL: z.coerce.number().int().positive().default(300),
+  /** memória do processo do jogo (MB) */
+  MAX_RSS_MB: z.coerce.number().positive().default(900),
+  /** memória livre da máquina (MB) */
+  MIN_FREE_MEM_MB: z.coerce.number().nonnegative().default(150),
+  /** processador: fracção do tempo ocupado (0..1) */
+  MAX_CPU: z.coerce.number().min(0.3).max(1).default(0.85),
 });
 export type Env = z.infer<typeof EnvSchema>;
 

@@ -12,6 +12,8 @@
  * - Níveis (policeTierFor): com muito alvoroço (agentes KO, MAKA preso nos 100%) chegam a SIC (alguns com 38) e depois
  *   os militares (todos armados). Os armados disparam de longe até o alvo ficar fraco, depois vão prendê-lo.
  * - Resgate: cada preso fica à guarda do agente que o prendeu; se esse agente for posto KO, os presos voltam ao jogo.
+ * - Vidas infinitas (host.jailMs): preso, ou derrubado por um agente, fica POLICE_JAIL_MS fora e volta num ponto de
+ *   nascimento (mesmo que a polícia já se tenha ido embora). Com vidas limitadas, preso fica até ao fim.
  *
  * Chamar tickPolice uma vez por tick, depois do tickWorld (usa os golpes do tick) e antes de limpar world.events.
  */
@@ -51,6 +53,8 @@ import {
   POLICE_TIER_LABEL,
   POLICE_TIER_LOOK,
   MILITARY_AK_CHANCE,
+  GETUP_INVULN_MS,
+  HP_PER_LIFE,
   RESCUE_HP,
   RESCUE_INVULN_MS,
   TICK_MS,
@@ -73,6 +77,7 @@ import {
   freeSpotNear,
   newRuntime,
   safeSpotNear,
+  spawnFor,
   type PlayerRuntime,
   type World,
 } from "./sim";
@@ -85,6 +90,8 @@ export interface PoliceHost {
   /** MAKA actual (0–100) */
   heat(): number;
   addHeat(n: number): void;
+  /** vidas infinitas: quanto tempo fica preso (POLICE_JAIL_MS); sem isto, preso fica até ao fim da partida */
+  jailMs?: number;
 }
 
 interface Officer {
@@ -134,6 +141,8 @@ export interface PoliceForce {
   heatMaxMs: number;
   /** presos à guarda de cada agente (resgatados se ele for posto KO) */
   prisoners: Map<string, string[]>;
+  /** vidas infinitas: quando cada preso volta ao jogo */
+  jail: Map<string, number>;
 }
 
 export function createPolice(rand: () => number = Math.random): PoliceForce {
@@ -154,6 +163,7 @@ export function createPolice(rand: () => number = Math.random): PoliceForce {
     points: 0,
     heatMaxMs: 0,
     prisoners: new Map(),
+    jail: new Map(),
   };
 }
 
@@ -164,6 +174,8 @@ const isTarget = (p: Player) => isFighter(p) || (p.npc && !p.out && p.npcRole ==
 export function tickPolice(world: World, force: PoliceForce, host: PoliceHost): void {
   const now = world.nowMs;
   noteHits(world, force);
+  // vidas infinitas: os presos voltam passado o tempo (mesmo com a polícia já ida)
+  releaseJailed(world, force);
 
   const fighters = [...world.players].filter(([, p]) => isFighter(p));
   if (!force.active) {
@@ -181,6 +193,19 @@ export function tickPolice(world: World, force: PoliceForce, host: PoliceHost): 
     force.messages.push({ type: "ko", policeId: ev.targetId, attackerId: ev.attackerId });
     world.log?.(`[polícia] ${ev.targetId} KO por ${world.players.get(ev.attackerId)?.name ?? ev.attackerId}`);
     rescue(world, force, host, ev.targetId, ev.attackerId);
+  }
+  // vidas infinitas: quem perde uma vida às mãos de um agente é levado logo (POLICE_JAIL_MS fora)
+  if (host.jailMs) {
+    for (const ev of world.events) {
+      if (!ev.lifeLost || !force.officers.has(ev.attackerId)) continue;
+      const t = world.players.get(ev.targetId);
+      const trt = world.runtime.get(ev.targetId);
+      if (!t || !trt || t.police || t.npc || t.out) continue;
+      trt.respawnPending = false;
+      trt.downUntil = 0;
+      t.hp = HP_PER_LIFE;
+      lockUp(world, force, host, ev.attackerId, t, trt);
+    }
   }
 
   // MAKA preso nos 100% com a polícia na rua também conta como alvoroço
@@ -227,7 +252,7 @@ export function tickPolice(world: World, force: PoliceForce, host: PoliceHost): 
     const rt = world.runtime.get(id);
     if (!p || !rt || p.out) continue;
     if (think) decide(world, force, id, p, rt, o, chasing);
-    hold(world, force, id, p, rt, o);
+    hold(world, force, host, id, p, rt, o);
     // armados: os tiros da rajada saem tick a tick, ao ritmo da arma
     let shoot = false;
     if (o.burstLeft > 0 && now >= o.burstNextAt && gunReady(p)) {
@@ -408,6 +433,7 @@ function rescue(world: World, force: PoliceForce, host: PoliceHost, officerId: s
   for (const pid of ids) {
     const p = world.players.get(pid);
     const rt = world.runtime.get(pid);
+    force.jail.delete(pid);
     if (!p || !rt || !p.arrested) continue;
     const a = force.rand() * Math.PI * 2;
     // ao lado do agente, mas fora da estrada (o carro da polícia pára na faixa)
@@ -607,7 +633,7 @@ function decide(
 }
 
 /** A cada tick: segura o preso (não se pode mexer) e, ao fim de 2 s, prende-o. */
-function hold(world: World, force: PoliceForce, id: string, p: Player, rt: PlayerRuntime, o: Officer) {
+function hold(world: World, force: PoliceForce, host: PoliceHost, id: string, p: Player, rt: PlayerRuntime, o: Officer) {
   if (!o.holdId) return;
   const now = world.nowMs;
   const t = world.players.get(o.holdId);
@@ -623,7 +649,12 @@ function hold(world: World, force: PoliceForce, id: string, p: Player, rt: Playe
   trt.blocking = false;
   if (now - o.holdSince < ARREST_MS) return;
 
-  // preso: sai da partida e fica a ver
+  o.holdId = "";
+  lockUp(world, force, host, id, t, trt);
+}
+
+/** Preso: sai da partida e fica a ver (vidas infinitas: só POLICE_JAIL_MS). Fica à guarda do agente `officerId`. */
+function lockUp(world: World, force: PoliceForce, host: PoliceHost, officerId: string, t: Player, trt: PlayerRuntime) {
   t.arrested = true;
   t.out = true;
   t.anim = "out";
@@ -632,12 +663,49 @@ function hold(world: World, force: PoliceForce, id: string, p: Player, rt: Playe
   trt.queue.length = 0;
   cancelAction(trt);
   bumpAction(t);
-  o.holdId = "";
   // fica à guarda deste agente: se ele for posto KO, o preso volta ao jogo
-  force.prisoners.set(id, [...(force.prisoners.get(id) ?? []), t.id]);
-  force.messages.push({ type: "arrest", policeId: id, targetId: t.id });
-  world.log?.(`[polícia] ${t.name} foi preso`);
+  force.prisoners.set(officerId, [...(force.prisoners.get(officerId) ?? []), t.id]);
+  if (host.jailMs) force.jail.set(t.id, world.nowMs + host.jailMs);
+  force.messages.push({ type: "arrest", policeId: officerId, targetId: t.id, ...(host.jailMs ? { jailMs: host.jailMs } : {}) });
+  world.log?.(`[polícia] ${t.name} foi preso${host.jailMs ? ` (volta daqui a ${host.jailMs / 1000} s)` : ""}`);
   if (force.wantedId === t.id) force.wantedId = "";
+}
+
+/** Vidas infinitas: quem cumpriu o tempo volta num ponto de nascimento, com a vida cheia. */
+function releaseJailed(world: World, force: PoliceForce) {
+  if (force.jail.size === 0) return;
+  const now = world.nowMs;
+  const freed: string[] = [];
+  for (const [pid, at] of force.jail) {
+    if (now < at) continue;
+    force.jail.delete(pid);
+    const p = world.players.get(pid);
+    const rt = world.runtime.get(pid);
+    if (!p || !rt || !p.arrested) continue;
+    for (const [oid, ids] of force.prisoners) {
+      const left = ids.filter((x) => x !== pid);
+      if (left.length) force.prisoners.set(oid, left);
+      else force.prisoners.delete(oid);
+    }
+    const others = [...world.players].filter(([oid, o]) => oid !== pid && !o.out).map(([, o]) => o);
+    const spot = spawnFor(world, p, others);
+    p.x = spot.x;
+    p.z = spot.z;
+    p.arrested = false;
+    p.out = false;
+    p.hp = rt.maxHp ?? HP_PER_LIFE;
+    p.anim = "idle";
+    rt.queue.length = 0;
+    cancelAction(rt);
+    rt.downUntil = 0;
+    rt.stunnedUntil = 0;
+    rt.respawnPending = false;
+    rt.invulnUntil = now + GETUP_INVULN_MS + RESCUE_INVULN_MS;
+    bumpAction(p);
+    freed.push(pid);
+    world.log?.(`[polícia] ${p.name} saiu da esquadra e voltou ao jogo`);
+  }
+  if (freed.length) force.messages.push({ type: "release", freed });
 }
 
 function releaseHold(o: Officer) {

@@ -1,0 +1,123 @@
+# Produção no EC2: tudo na mesma máquina.
+#   Caddy (https automático): api.DOMAIN → api (:4100), jogo.DOMAIN → game-server (:2567); Postgres, Redis e
+#   cópias de segurança diárias. O site (www) está no Amplify; o domínio sem www fica na urbhost.
+# Uso (nesta pasta):  cp .env.example .env  (e preencher)  →  docker compose up -d --build
+#
+# Memória (t3.small = 2 GB + 2 GB de swap): cada serviço tem um tecto (mem_limit), para um não deitar abaixo os
+# outros. O game-server mede o processador e a memória (e o Redis) e, cheio, põe quem chega numa fila
+# (apps/game-server/src/admission.ts); MAX_ROOMS / MAX_PLAYERS_TOTAL no .env mudam a lotação.
+name: maka
+
+x-backend-env: &backend-env
+  NODE_ENV: production
+  JWT_SECRET: ${JWT_SECRET:?falta o JWT_SECRET no .env}
+  REDIS_URL: redis://redis:6379
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      POSTGRES_USER: maka
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta o POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: maka
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maka -d maka"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 192m
+    # tecto de memória: todas as chaves do jogo têm validade, por isso cheio apaga as mais antigas com validade
+    # (o game-server mete na fila acima de 90% deste tecto)
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: maka-backend
+    restart: unless-stopped
+    # aplica as migrações da base de dados antes de arrancar
+    command: ["sh", "-c", "pnpm --filter @maka/api db:deploy && node apps/api/dist/index.js"]
+    mem_limit: 384m
+    environment:
+      <<: *backend-env
+      PORT: "4100"
+      NODE_OPTIONS: --max-old-space-size=256
+      DATABASE_URL: postgresql://maka:${POSTGRES_PASSWORD}@postgres:5432/maka
+      WEB_ORIGIN: https://www.${DOMAIN:?falta o DOMAIN no .env},https://${DOMAIN}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      FEEDBACK_EMAIL_TO: ${FEEDBACK_EMAIL_TO:-}
+      FEEDBACK_EMAIL_FROM: ${FEEDBACK_EMAIL_FROM:-Maka Online <onboarding@resend.dev>}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  game:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: maka-backend
+    restart: unless-stopped
+    command: ["node", "apps/game-server/dist/index.js"]
+    mem_limit: 1g
+    environment:
+      <<: *backend-env
+      PORT: "2567"
+      NODE_OPTIONS: --max-old-space-size=700
+      # fila de espera: acima disto quem chega espera a vez (o processador e a memória livre medem-se sozinhos)
+      MAX_RSS_MB: "800"
+      MAX_ROOMS: ${MAX_ROOMS:-60}
+      MAX_PLAYERS_TOTAL: ${MAX_PLAYERS_TOTAL:-300}
+      # resultado das partidas (XP, rankings): pela rede interna, sem sair da máquina
+      API_URL: http://api:4100
+    depends_on:
+      api: { condition: service_started }
+      redis: { condition: service_healthy }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api, game]
+
+  # cópia da base de dados uma vez por dia, guarda 14 dias (em deploy/backups, na própria máquina)
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["./backups:/backups"]
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+          sleep 60
+          f=/backups/maka-$$(date +%F).sql.gz
+          if [ ! -f "$$f" ]; then
+            pg_dump -h postgres -U maka maka | gzip > "$$f.tmp" && mv "$$f.tmp" "$$f" && echo "cópia: $$f"
+            find /backups -name 'maka-*.sql.gz' -mtime +14 -delete
+          fi
+          sleep 3600
+        done
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:
+  caddy_data:
+  caddy_config:

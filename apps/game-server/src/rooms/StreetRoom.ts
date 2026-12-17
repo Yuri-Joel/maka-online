@@ -1,4 +1,4 @@
-import { Room, type Client } from "@colyseus/core";
+import { Room, ServerError, type Client } from "@colyseus/core";
 import {
   AUTH_COOKIE,
   ChatInputSchema,
@@ -31,6 +31,8 @@ import {
   CREWS_MAX_PLAYERS,
   CREWS_START_COUNTDOWN_MS,
   CREW_REQUIRED_ERROR,
+  SERVER_BUSY_CODE,
+  busyMessage,
   firearmSpots,
   firearmWavesDue,
   wonMatch,
@@ -58,6 +60,11 @@ import {
   OrderMessageSchema,
   SQUAD_SIZE_DEFAULT,
   SQUAD_WAIT_MS,
+  SQUAD_MAX_LEADERS,
+  SQUAD_START_AFTER_MS,
+  DEFAULT_LIVES_MODE,
+  POLICE_JAIL_MS,
+  crewColor,
   QUICK_FILL_AFTER_MS,
   QUICK_FILL_BOTS,
   TEAM_MIN_PLAYERS,
@@ -99,6 +106,10 @@ import { clearMatch, markInMatch } from "../presence";
 import { addBot, createBots, giveOrder, tickBots, type Bots } from "./bots";
 import { postMatchResults } from "../results";
 import { createPolice, tickPolice, type PoliceForce } from "./police";
+import { AdmissionQueue, DEFAULT_LIMITS, countIn, countOut, occupancy, type LoadLimits } from "../admission";
+
+/** sessões de uma conta ao mesmo tempo, em todas as salas */
+const MAX_SESSIONS_PER_ACCOUNT = 3;
 
 /** Registo do jogo (golpes, vidas perdidas, armas) no terminal; desligado nos testes e em produção. */
 const GAME_LOG = process.env.MAKA_GAME_LOG === "1" || (process.env.NODE_ENV === "development" && !process.env.VITEST);
@@ -108,6 +119,8 @@ const END_LINGER_MS = 10_000;
 
 export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth: TokenClaims }> }> {
   maxClients = MAX_PLAYERS;
+  /** o browser manda ~21 por segundo (inputs + ping); muito acima disto é abuso e o cliente é desligado */
+  maxMessagesPerSecond = 120;
   state = new StreetState();
 
   private runtime = new Map<string, PlayerRuntime>();
@@ -133,6 +146,8 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
   /** todos contra todos: quantos chegaram a estar a jogar ao mesmo tempo (o "último de pé" só conta com 2 ou mais) */
   private ffaPeak = 0;
   private police: PoliceForce = createPolice();
+  /** vidas infinitas (o padrão; esquadrões sempre): cai-se e volta-se, a partida dura sempre os 5 minutos */
+  private infiniteLives = true;
   private lastChatAt = new Map<string, number>();
   private chatSeq = 0;
 
@@ -140,6 +155,7 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
   static timing = {
     lobbyMs: LOBBY_COUNTDOWN_MS,
     squadWaitMs: SQUAD_WAIT_MS,
+    squadStartMs: SQUAD_START_AFTER_MS,
     quickFillMs: QUICK_FILL_AFTER_MS,
     crewsStartMs: CREWS_START_COUNTDOWN_MS,
   };
@@ -168,20 +184,36 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
   /** vagas de armas de fogo que já apareceram nesta partida */
   private firearmWaves = 0;
 
+  /** Fila de espera (admission.ts): o index.ts põe os limites do .env e o medidor de carga; os testes trocam-nos. */
+  static limits: LoadLimits = DEFAULT_LIMITS;
+  static admission = new AdmissionQueue(DEFAULT_LIMITS);
+  static load: { busy: boolean } = { busy: false };
+  /** pessoas desta sala contadas na lotação do processo */
+  private counted = new Map<string, string>();
+
   /**
    * Corre antes do onJoin, no pedido de matchmaking. O token vem:
    *  - do cookie httpOnly (browser, a api e o game-server no mesmo site), ou
    *  - de client.auth.token (Authorization: Bearer), usado pelos bots e testes.
    */
-  static async onAuth(token: string | undefined, _options: unknown, context: { headers?: Headers | Record<string, unknown> }) {
+  static async onAuth(token: string | undefined, options: unknown, context: { headers?: Headers | Record<string, unknown> }) {
     const raw = token || readCookie(headerValue(context?.headers, "cookie"), AUTH_COOKIE);
     if (!raw) throw new Error("unauthorized");
     const claims = await verifyPlayerToken(raw, env().JWT_SECRET);
     if (!claims) throw new Error("unauthorized");
+    // uma conta não ocupa várias salas ao mesmo tempo (3 dá folga para "Novo jogo" e reconexões)
+    if ((occupancy.byUid.get(claims.sub) ?? 0) >= MAX_SESSIONS_PER_ACCOUNT) throw new Error("too_many_sessions");
+    // servidor cheio: fica na fila (o browser volta a perguntar com o mesmo queueId)
+    const parsed = JoinOptionsSchema.safeParse(options ?? {});
+    const lim = StreetRoom.limits;
+    const full = StreetRoom.load.busy || occupancy.rooms >= lim.maxRooms || occupancy.players >= lim.maxPlayers;
+    const d = StreetRoom.admission.decide(parsed.success ? parsed.data.queueId : undefined, claims.sub, full);
+    if (!d.ok) throw new ServerError(SERVER_BUSY_CODE, busyMessage(d.status));
     return claims;
   }
 
   onCreate(rawOptions: unknown) {
+    occupancy.rooms++;
     // o mapa é escolhido por quem cria a sala
     const options = JoinOptionsSchema.safeParse(rawOptions ?? {});
     // o mapa é o de quem cria a sala; a entrada rápida (sala pública) sem mapa pedido sorteia um
@@ -207,6 +239,8 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     this.isPublic = o?.public === true;
     this.state.mode = this.mode;
     this.world.ffa = isFreeForAll(this.mode);
+    this.infiniteLives = this.mode === "squads" || (o?.lives ?? DEFAULT_LIVES_MODE) === "infinite";
+    this.state.infiniteLives = this.infiniteLives;
     if (this.mode === "crews") {
       // espera até haver grupos suficientes (crewsLobby); a contagem só arranca quando houver
       this.maxClients = CREWS_MAX_PLAYERS;
@@ -219,7 +253,7 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
       this.state.countdownMs = StreetRoom.timing.lobbyMs;
     } else if (this.mode === "squads") {
       this.state.teamSize = o?.squadSize ?? SQUAD_SIZE_DEFAULT;
-      this.maxClients = 2;
+      this.maxClients = SQUAD_MAX_LEADERS;
       this.bots = createBots(o?.difficulty ?? "normal");
       this.state.phase = "waiting";
       this.state.countdownMs = StreetRoom.timing.squadWaitMs;
@@ -324,8 +358,8 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     // esquadrões: quem chega depois de o líder bot ter entrado fica com o lugar dele (o esquadrão do bot sai, entra o seu)
     let replacedBot = false;
     if (this.mode === "squads") {
-      const chiefId = `bot:chefe:${team}`;
-      if (this.state.players.has(chiefId)) {
+      const chiefId = [...this.state.players.keys()].find((id) => id.startsWith("bot:chefe:"));
+      if (chiefId) {
         this.removeSquad(chiefId);
         this.state.players.delete(chiefId);
         this.runtime.delete(chiefId);
@@ -345,6 +379,11 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     player.level = Math.min(255, Math.max(1, auth.level ?? 1));
     player.team = team;
     player.slot = this.nextSlot++ % 12;
+    // esquadrões: cada esquadrão é um lado (como um grupo), com a cor dele e o nome do líder
+    if (this.mode === "squads") {
+      player.crewId = this.newSquadId();
+      player.crewName = auth.nickname;
+    }
     const spawn = spawnFor(this.world, player, this.state.players.values());
     player.x = spawn.x;
     player.z = spawn.z;
@@ -354,11 +393,15 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     this.state.players.set(client.sessionId, player);
     this.teamsSeen.add(team);
     const rt = newRuntime(auth.sub);
-    rt.infiniteLives = this.mode === "squads";
+    rt.infiniteLives = this.infiniteLives;
     this.runtime.set(client.sessionId, rt);
     if (this.mode === "squads") this.addSquad(client.sessionId);
     if (replacedBot) this.notice({ kind: "bot_leader", text: `${auth.nickname} chegou e ficou com o lugar do líder bot!` });
     markInMatch(auth.sub, this.presenceMarker);
+    if (!this.counted.has(client.sessionId)) {
+      this.counted.set(client.sessionId, auth.sub);
+      countIn(auth.sub);
+    }
     // com a sala cheia (ou sem espera), começa já
     if (this.state.phase === "waiting") this.checkLobby();
   }
@@ -395,6 +438,17 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     this.state.players.delete(client.sessionId);
     this.runtime.delete(client.sessionId);
     this.lastChatAt.delete(client.sessionId);
+    const uidOut = this.counted.get(client.sessionId);
+    if (uidOut !== undefined) {
+      this.counted.delete(client.sessionId);
+      countOut(uidOut);
+    }
+  }
+
+  onDispose() {
+    occupancy.rooms--;
+    for (const uid of this.counted.values()) countOut(uid);
+    this.counted.clear();
   }
 
   /** Tira uma sessão antiga da mesma conta: cancela a reconexão pendente ou desliga o cliente. */
@@ -490,6 +544,7 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
         this.heat = Math.min(HEAT_MAX, this.heat + n);
         this.state.heat = Math.round(this.heat);
       },
+      ...(this.infiniteLives ? { jailMs: POLICE_JAIL_MS } : {}),
     });
     this.state.policeActive = this.police.active;
     this.state.policeTier = this.police.active ? this.police.tier : 0;
@@ -513,13 +568,13 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     for (const w of this.ambient.water) this.broadcast(MSG.water, w);
     this.ambient.water.length = 0;
 
-    // todos presos: acabou
+    // vidas infinitas: ninguém fica fora para sempre, a partida dura sempre o tempo todo
     const fighters = [...this.state.players.values()].filter(isFighter);
-    if (fighters.length > 0 && fighters.every((p) => p.out) && fighters.some((p) => p.arrested)) {
+    if (this.infiniteLives) {
+      // (só o tempo acaba com a partida)
+    } else if (fighters.length > 0 && fighters.every((p) => p.out) && fighters.some((p) => p.arrested)) {
       return this.endMatch("all_arrested");
-    }
-
-    if (isFreeForAll(this.mode)) {
+    } else if (isFreeForAll(this.mode)) {
       // último lado de pé (um grupo conta como um lado; só depois de terem estado pelo menos dois lados a jogar)
       const standing = new Set(fighters.filter((p) => !p.out).map(ffaSide)).size;
       this.ffaPeak = Math.max(this.ffaPeak, standing);
@@ -559,9 +614,14 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
       }
       return this.startMatch();
     }
-    // esquadrões
+    // esquadrões: com 4 começa já; com 2 ou 3, daqui a pouco (dá tempo a quem ainda vem com o código)
     const leaders = humans.length;
-    if (leaders >= 2) return this.startMatch();
+    if (leaders >= SQUAD_MAX_LEADERS) return this.startMatch();
+    if (leaders >= 2) {
+      this.state.countdownMs = Math.min(this.state.countdownMs, StreetRoom.timing.squadStartMs);
+      if (this.state.countdownMs <= 0) this.startMatch();
+      return;
+    }
     if (this.state.countdownMs > 0 || leaders === 0) {
       if (leaders === 0) this.state.countdownMs = StreetRoom.timing.squadWaitMs;
       return;
@@ -570,6 +630,9 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     const team: Team = humans[0]!.team === "red" ? "blue" : "red";
     const id = `bot:chefe:${team}`;
     this.spawnBot(id, "Mais-Velho (bot)", team, "");
+    const chief = this.state.players.get(id)!;
+    chief.crewId = this.newSquadId();
+    chief.crewName = "Mais-Velho";
     this.addSquad(id);
     // a sala NÃO fecha: se o adversário chegar atrasado (o código foi enviado a um amigo), fica com o lugar do bot
     this.notice({ kind: "bot_leader", text: "O adversário ainda não chegou: um líder bot fica no lugar dele até ele entrar." });
@@ -665,10 +728,24 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     this.world.log?.(n.text);
   }
 
-  /** Esquadrões: o primeiro humano é vermelho, o segundo azul. */
+  /** Esquadrões: vermelho e azul alternados (só conta para os bots; os esquadrões lutam todos contra todos). */
   private squadTeam(): Team {
-    const taken = new Set([...this.state.players.values()].filter((p) => !p.bot && isFighter(p)).map((p) => p.team));
-    return taken.has("red") ? "blue" : "red";
+    const n = [...this.state.players.values()].filter((p) => !p.bot && isFighter(p)).length;
+    return n % 2 === 0 ? "red" : "blue";
+  }
+
+  /** Esquadrões: um lado novo ("esq-N"), com uma cor que nenhum outro esquadrão da sala tenha. */
+  private newSquadId(): string {
+    const used = new Set<string>();
+    for (const p of this.state.players.values()) if (p.crewId) used.add(crewColor(p.crewId));
+    let fallback = "";
+    for (let n = 1; n < 200; n++) {
+      const id = `esq-${n}`;
+      if ([...this.state.players.values()].some((p) => p.crewId === id)) continue;
+      fallback ||= id;
+      if (!used.has(crewColor(id))) return id;
+    }
+    return fallback;
   }
 
   private spawnBot(id: string, name: string, team: Team, leaderId: string, infiniteLives = true) {
@@ -715,8 +792,8 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     this.quickFillWaitMs = null;
     for (let i = 0; i < QUICK_FILL_BOTS; i++) {
       const id = `bot:rapido:${i}`;
-      // vidas normais (3): sem isto o "último de pé" nunca acabava
-      this.spawnBot(id, `${BOT_NAMES[i % BOT_NAMES.length]} (bot)`, i % 2 ? "blue" : "red", "", false);
+      // vidas como as dos humanos (limitadas: sem isto o "último de pé" nunca acabava)
+      this.spawnBot(id, `${BOT_NAMES[i % BOT_NAMES.length]} (bot)`, i % 2 ? "blue" : "red", "", this.infiniteLives);
       addBot(this.bots, id, "", 0, 1);
     }
     this.notice({ kind: "bots_joined", text: "Estavas sozinho: entraram bots para a porrada." });
@@ -754,6 +831,9 @@ export class StreetRoom extends Room<{ state: StreetState; client: Client<{ auth
     for (let i = 0; i < n; i++) {
       const id = `bot:${leaderId}:${i}`;
       this.spawnBot(id, `${leader.name.slice(0, 10)} ${i + 1}`, leader.team, leaderId);
+      const bot = this.state.players.get(id)!;
+      bot.crewId = leader.crewId;
+      bot.crewName = leader.crewName;
       addBot(this.bots, id, leaderId, i, n);
     }
   }

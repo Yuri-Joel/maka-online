@@ -1,3 +1,4 @@
+import { QueueIdSchema } from "./queue";
 import { z } from "zod";
 import { GAME_MODES, RoomModeOptionsSchema, SQUAD_ORDERS } from "./modes";
 import { TEAMS } from "./constants";
@@ -109,6 +110,8 @@ export const JoinOptionsSchema = z
     band: z.int().min(0).max(50).optional(),
     /** obsoleto: agora há armas de fogo em todas as partidas (ignorado) */
     firearms: z.boolean().optional(),
+    /** a vez na fila de espera (servidor cheio): o mesmo em todas as tentativas (queue.ts) */
+    queueId: QueueIdSchema.optional(),
   })
   .extend(RoomModeOptionsSchema.shape)
   .default({});
@@ -238,7 +241,7 @@ export type OrderMessage = z.infer<typeof OrderMessageSchema>;
  * reinforce: chegou um agente de reforço. leave: a polícia foi-se embora.
  */
 export const PoliceMessageSchema = z.object({
-  type: z.enum(["start", "hold", "arrest", "ko", "reinforce", "leave", "rescue", "escalate"]),
+  type: z.enum(["start", "hold", "arrest", "ko", "reinforce", "leave", "rescue", "escalate", "release"]),
   policeId: z.string().optional(),
   targetId: z.string().optional(),
   attackerId: z.string().optional(),
@@ -248,8 +251,10 @@ export const PoliceMessageSchema = z.object({
   z: z.number().optional(),
   /** escalate: o nível novo (2 = SIC, 3 = militares) */
   tier: z.int().min(1).max(3).optional(),
-  /** rescue: quem voltou ao jogo */
+  /** rescue / release: quem voltou ao jogo */
   freed: z.array(z.string()).optional(),
+  /** arrest com vidas infinitas: daqui a quanto tempo o preso volta (ms) */
+  jailMs: z.int().optional(),
 });
 export type PoliceMessage = z.infer<typeof PoliceMessageSchema>;
 

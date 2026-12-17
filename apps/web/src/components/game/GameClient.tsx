@@ -56,6 +56,9 @@ import {
   isFreeForAll,
   crewsLobbyStatus,
   CREW_REQUIRED_ERROR,
+  QUEUE_POLL_MS,
+  parseBusy,
+  type QueueStatus,
   GAME_MODES,
   SQUAD_ORDERS,
   SQUAD_ORDER_LABEL,
@@ -108,6 +111,7 @@ import { GameHud, type ConnectionStatus, type HudRosterEntry } from "@/component
 import { MobileControls } from "@/components/game/MobileControls";
 import { FeedbackModal, countMatchAndShouldAsk } from "@/components/ui/FeedbackModal";
 import { CrewRequired, CrewsLobbyBanner, type CrewsLobbyEntry } from "@/components/game/CrewsLobby";
+import { ServerQueue } from "@/components/game/ServerQueue";
 import { MatchOverlay, OutBanner, DemoBanner, type Overlay } from "@/components/game/MatchOverlay";
 import { PoliceSquad } from "@/components/game/PoliceSquad";
 import { WeaponPickups } from "@/components/game/WeaponProp";
@@ -130,7 +134,8 @@ import {
   playCrowd,
 } from "@/lib/fx";
 import { playVoice, preloadVoices } from "@/lib/voice";
-import { musicEnabled, setMusicEnabled, setMusicMood, startMusic, stopMusic } from "@/lib/music";
+import { enterGameMusic, leaveGameMusic, setMusicEnabled, setMusicMood } from "@/lib/music";
+import { useMusicEnabled } from "@/components/ui/MusicToggle";
 import { projectileStore } from "@/lib/projectiles";
 import { BloodFx, GlassShards, MoroteSlamRings, PowBursts, ThrowCharge, ThrownItems } from "@/components/game/ThrowFx";
 import { GunFx } from "@/components/game/GunFx";
@@ -245,7 +250,25 @@ interface MatchInfo {
   counts: Record<Team, number>;
   /** grupo contra grupo, à espera: os grupos presentes e quantos estão de cada */
   crews: CrewsLobbyEntry[];
+  /** vidas infinitas (cai-se e volta-se) */
+  infiniteLives: boolean;
 }
+/** Esquadrões: KOs somados de cada esquadrão (líder + bots), os 3 primeiros. */
+function squadTop(fighters: ReadonlyArray<{ crewId: string; crewName: string; kos: number; downs: number }>) {
+  const sides = new Map<string, { name: string; kos: number; downs: number; color: string }>();
+  for (const p of fighters) {
+    if (!p.crewId) continue;
+    const s = sides.get(p.crewId) ?? { name: p.crewName, kos: 0, downs: 0, color: crewColor(p.crewId) };
+    s.kos += p.kos;
+    s.downs += p.downs;
+    sides.set(p.crewId, s);
+  }
+  return [...sides.values()]
+    .sort((a, b) => b.kos - a.kos || a.downs - b.downs)
+    .slice(0, 3)
+    .map(({ name, kos, color }) => ({ name, kos, color }));
+}
+
 interface ScoreInfo {
   mine: number;
   /** a minha sequência de KOs e o meu nível (bónus de dano) */
@@ -343,9 +366,12 @@ export default function GameClient() {
     teamSize: 0,
     counts: { red: 0, blue: 0 },
     crews: [],
+    infiniteLives: true,
   });
   /** grupo contra grupo sem grupo activo: o servidor recusa a entrada */
   const [needCrew, setNeedCrew] = useState(false);
+  /** servidor cheio: lugar na fila (null = não está na fila) */
+  const [queue, setQueue] = useState<QueueStatus | null>(null);
   const matchModeRef = useRef<GameMode>("team");
   /** KOs: os meus, por equipa e os três melhores */
   const [score, setScore] = useState<ScoreInfo>({ mine: 0, streak: 0, level: 1, red: 0, blue: 0, top: [] });
@@ -378,6 +404,8 @@ export default function GameClient() {
   const [showMiniMap, setShowMiniMap] = useState(true);
   const [watching, setWatching] = useState("");
   const [arrested, setArrested] = useState(false);
+  /** vidas infinitas: quando saio da esquadra (Date.now()); null = não estou preso ou é até ao fim */
+  const [jailUntil, setJailUntil] = useState<number | null>(null);
   const [team, setTeam] = useState<Team>("blue");
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [timeLeftMs, setTimeLeftMs] = useState(MATCH_DURATION_MS);
@@ -607,13 +635,9 @@ export default function GameClient() {
   }, [showToast]);
 
   // música de suspense: liga/desliga (fica guardado) e acompanha o jogo
-  const [musicOn, setMusicOn] = useState(musicEnabled);
-  const toggleMusic = useCallback(() => {
-    setMusicOn((on) => {
-      setMusicEnabled(!on);
-      return !on;
-    });
-  }, []);
+  // (o mesmo estado do botão do menu)
+  const musicOn = useMusicEnabled();
+  const toggleMusic = useCallback(() => setMusicEnabled(!musicOn), [musicOn]);
   useEffect(() => {
     setMusicMood({
       phase: match.phase,
@@ -856,25 +880,59 @@ export default function GameClient() {
         myUid = me.id;
         const client = new Client(colyseusUrl()) // endpoint HTTP: o matchmaking é por HTTP e o WebSocket deriva daqui;
         client.auth.token = await getGameTicket();
-        if (quick) {
-          // primeiro uma sala aberta com jogadores do meu nível, depois qualquer uma, senão cria uma (com código, para os amigos)
-          const base = { public: true, mode: "ffa" as const, ...(askedMap ? { mapId: askedMap } : {}) };
-          const band = levelBand(me.level);
-          joinedRoom =
-            (await client.join(ROOM_NAME, { ...base, band }).catch(() => null)) ??
-            (await client.join(ROOM_NAME, base).catch(() => null)) ??
-            (await client.create(ROOM_NAME, { ...base, band, roomCode: generateRoomCode() }));
-        } else {
-          joinedRoom =
-            (joinRoomId ? await client.joinById(joinRoomId, { team: finalTeam }).catch(() => null) : null) ??
-            (await client.join(ROOM_NAME, { team: finalTeam, roomCode }).catch(() => null)) ??
+        let ticketAt = Date.now();
+        // servidor cheio: a mesma vez na fila em todas as tentativas
+        // (randomUUID só existe em https/localhost; pelo IP da rede em http, o plano B)
+        const queueId =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+        // "não há sala" passa à tentativa seguinte; "servidor cheio" não (vai para a fila)
+        const orNull = (e: unknown) => {
+          if (parseBusy((e as { message?: unknown })?.message)) throw e;
+          return null;
+        };
+        const attempt = async (): Promise<Room> => {
+          if (quick) {
+            // primeiro uma sala aberta com jogadores do meu nível, depois qualquer uma, senão cria uma (com código, para os amigos)
+            const base = { public: true, mode: "ffa" as const, queueId, ...(askedMap ? { mapId: askedMap } : {}) };
+            const band = levelBand(me.level);
+            return (
+              (await client.join(ROOM_NAME, { ...base, band }).catch(orNull)) ??
+              (await client.join(ROOM_NAME, base).catch(orNull)) ??
+              (await client.create(ROOM_NAME, { ...base, band, roomCode: generateRoomCode() }))
+            );
+          }
+          return (
+            (joinRoomId ? await client.joinById(joinRoomId, { team: finalTeam, queueId }).catch(orNull) : null) ??
+            (await client.join(ROOM_NAME, { team: finalTeam, roomCode, queueId }).catch(orNull)) ??
             (await client.joinOrCreate(ROOM_NAME, {
               team: finalTeam,
               roomCode,
               mapId: wantedMap,
+              queueId,
               ...createOptions,
-            }));
+            }))
+          );
+        };
+        for (;;) {
+          try {
+            joinedRoom = await attempt();
+            break;
+          } catch (err) {
+            const busy = parseBusy((err as { message?: unknown })?.message);
+            if (!busy || !active) throw err;
+            setQueue(busy);
+            await new Promise((r) => setTimeout(r, QUEUE_POLL_MS));
+            if (!active) return;
+            // o bilhete dura 2 min: renova antes de acabar
+            if (Date.now() - ticketAt > 90_000) {
+              client.auth.token = await getGameTicket();
+              ticketAt = Date.now();
+            }
+          }
         }
+        setQueue(null);
         let snappedToSpawn = false;
 
         if (!active) {
@@ -884,7 +942,8 @@ export default function GameClient() {
 
         roomRef.current = joinedRoom;
         preloadVoices();
-        startMusic(audio());
+        // na partida toca o suspense (a música do menu fica em pausa até sair)
+        enterGameMusic(audio());
         setJoinedRoomId(joinedRoom.roomId);
         if (roomCode) syncBrowserRoomUrl(roomCode, joinedRoom.roomId, wantedMap);
         setMySessionId(joinedRoom.sessionId);
@@ -1015,8 +1074,6 @@ export default function GameClient() {
         joinedRoom.onMessage(MSG.matchEnded, (m: MatchEndedMessage) => {
           if (!active) return;
           setOverlay({ kind: "ended", msg: m, myTeam: localStateRef.current.team, myId: joinedRoom!.sessionId, myUid });
-          // a música sai para se ouvir a vitória/derrota
-          stopMusic();
           {
             const line = m.scores?.find((l) => l.id === joinedRoom!.sessionId);
             if (line && m.winner !== "draw") {
@@ -1110,7 +1167,13 @@ export default function GameClient() {
             setTimeout(() => setHeldIds((ids) => ids.filter((x) => x !== id)), ARREST_MS + 600);
             if (id === myId) showToast("A polícia está a algemar-te! Os colegas podem soltar-te.");
           } else if (msg.type === "arrest") {
-            const txt = msg.targetId === myId ? "Foste preso!" : `${nameOf(msg.targetId)} foi preso`;
+            if (msg.targetId === myId) setJailUntil(msg.jailMs ? Date.now() + msg.jailMs : null);
+            const txt =
+              msg.targetId === myId
+                ? msg.jailMs
+                  ? `Foste preso! Voltas daqui a ${Math.round(msg.jailMs / 1000)} s`
+                  : "Foste preso!"
+                : `${nameOf(msg.targetId)} foi preso`;
             void playVoice("preso");
             showToast(txt);
             pushFeed({ kind: "system", text: txt });
@@ -1133,8 +1196,12 @@ export default function GameClient() {
                 : "Chegou a SIC! Alguns vêm armados com a 38.";
             showToast(txt);
             pushFeed({ kind: "system", text: txt });
+          } else if (msg.type === "release" && msg.freed?.includes(myId)) {
+            setJailUntil(null);
+            showToast("Saíste da esquadra: voltaste ao jogo!");
           } else if (msg.type === "rescue" && msg.freed?.length) {
             const me = msg.freed.includes(myId);
+            if (me) setJailUntil(null);
             playCrowd("wooo", 0.8);
             void playVoice("resgate", 1, true);
             const txt = me
@@ -1251,6 +1318,7 @@ export default function GameClient() {
               countdownS: Math.ceil(((state.countdownMs as number) ?? 0) / 1000),
               teamSize: (state.teamSize as number) ?? 0,
               counts,
+              infiniteLives: state.infiniteLives !== false,
               crews:
                 mode === "crews" && phase === "waiting"
                   ? crewsLobbyStatus(plain.filter((p) => !p.bot && !p.npc && !p.police)).crews.map((c) => ({
@@ -1269,11 +1337,14 @@ export default function GameClient() {
               level: plain.find((p) => p.id === joinedRoom?.sessionId)?.level ?? 1,
               red: plain.filter((p) => p.team === "red").reduce((n, p) => n + p.kos, 0),
               blue: plain.filter((p) => p.team === "blue").reduce((n, p) => n + p.kos, 0),
-              top: plain
-                .filter((p) => !p.police && !p.npc)
-                .sort((a, b) => b.kos - a.kos || a.downs - b.downs)
-                .slice(0, 3)
-                .map((p) => ({ name: p.name, kos: p.kos, color: colorOf(info.mode, p) })),
+              top:
+                info.mode === "squads"
+                  ? squadTop(plain.filter((p) => !p.police && !p.npc))
+                  : plain
+                      .filter((p) => !p.police && !p.npc)
+                      .sort((a, b) => b.kos - a.kos || a.downs - b.downs)
+                      .slice(0, 3)
+                      .map((p) => ({ name: p.name, kos: p.kos, color: colorOf(info.mode, p) })),
             };
             // a aura acende-se aos 3 KOs seguidos (e fica mais forte aos 5)
             if (sc.streak > auraStreakRef.current && (sc.streak === 3 || sc.streak === 5)) {
@@ -1435,7 +1506,8 @@ export default function GameClient() {
 
     return () => {
       active = false;
-      stopMusic();
+      // fora da partida a música continua (menus), sem as regras do jogo
+      leaveGameMusic();
       if (pingInterval) clearInterval(pingInterval);
       if (demoTimerInterval) clearInterval(demoTimerInterval);
       joinedRoom?.leave();
@@ -1927,6 +1999,7 @@ export default function GameClient() {
         playerCount={playerCount}
         hp={hp}
         lives={lives}
+        infiniteLives={match.infiniteLives}
         heat={heat}
         policeActive={police.active || policeIds.length > 0}
         policeCount={police.active ? police.count : policeIds.length}
@@ -2147,7 +2220,7 @@ export default function GameClient() {
       )}
 
       {showLegend && !overlay && <ControlsLegend onClose={() => setShowLegend(false)} />}
-      {isOut && !overlay && <OutBanner arrested={arrested} watching={watching} />}
+      {isOut && !overlay && <OutBanner arrested={arrested} watching={watching} backAt={arrested ? jailUntil : null} />}
       {policeAlertAt > 0 && <PoliceAlert key={policeAlertAt} startedAt={policeAlertAt} />}
       {status === "demo" && <DemoBanner />}
       <MatchOverlay overlay={overlay} />
@@ -2155,6 +2228,7 @@ export default function GameClient() {
         <CrewsLobbyBanner crews={match.crews} countdownS={match.countdownS} />
       )}
       {needCrew && <CrewRequired />}
+      {queue && <ServerQueue status={queue} />}
       <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
 
       <MobileControls

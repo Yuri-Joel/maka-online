@@ -154,13 +154,20 @@ O texto que o jogador vê fica em português (no `apps/web`).
 
 ## Modos de jogo (`packages/shared/src/modes.ts`)
 - `mode` na entrada: `ffa` (o padrão, todos contra todos, até 12), `crews` (grupo contra grupo, "modo amigos"),
-  `squads` (1 contra 1, cada um com 2 a 5 bots), `team` (azul/vermelho, só no servidor). `isFreeForAll(mode)` = ffa ou crews
-  (`world.ffa`: aliados = mesmo `crewId`).
+  `squads` (até `SQUAD_MAX_LEADERS` = 4 jogadores, cada um com 2 a 5 bots), `team` (azul/vermelho, só no servidor).
+  `isFreeForAll(mode)` = ffa, crews ou squads (`world.ffa`: aliados = mesmo `crewId`).
+- **Vidas** (`lives` na criação, `LIVES_MODES`): `infinite` (o padrão; esquadrões sempre) ou `limited` (`MAX_LIVES`).
+  `state.infiniteLives`; com infinitas não há fim por último de pé, eliminação nem todos presos: a partida dura sempre
+  os 5 minutos. O web ainda não pergunta (a ideia é perguntar mais tarde); o HUD mostra uma barra e "∞".
 - **Grupo contra grupo** (`crews`): sem grupo activo o `onJoin` recusa com `CREW_REQUIRED_ERROR` (o web mostra `CrewRequired`).
   Fica em `waiting` até `crewsLobbyStatus` dar ≥ `CREWS_MIN_CREWS` (2) grupos com ≥ `CREWS_MIN_PER_CREW` (2) cada (desiguais
   servem); depois `CREWS_START_COUNTDOWN_MS` (15 s, `StreetRoom.timing.crewsStartMs`) e começa; cada grupo nasce junto.
   Chat "equipa" = o grupo. Web: `CrewsLobbyBanner`, "Grupo contra Grupo" no lobby (`/jogo?mode=crews`).
-- Esquadrões: o líder bot (`bot:chefe:<equipa>`) não fecha a sala: quem chega depois com o código fica com o lugar dele.
+- Esquadrões: cada esquadrão é um lado como um grupo: o servidor dá ao líder e aos bots `crewId` = `esq-N` (cor
+  diferente das outras, `newSquadId`) e `crewName` = nome do líder (o grupo real do jogador não conta aqui; o `crewId` não
+  vai para a api). Com 4 começa já; com 2 ou 3, `SQUAD_START_AFTER_MS` (10 s, `timing.squadStartMs`); quem chega a meio
+  entra com o seu esquadrão. Sozinho 30 s: entra um líder bot (`bot:chefe:<equipa>`), que não fecha a sala: o primeiro
+  que chega depois com o código fica com o lugar dele.
   Opções de quem cria: `teamSize` (3 a 6), `squadSize`, `difficulty` (`facil|normal|dificil`), `public`, `band`.
   `filterBy(["roomCode","mode","public","band"])`. No web: `/jogo?room=X&mode=squads&size=3&diff=normal`; "JOGAR AGORA" = `/jogo?quick=1`
   (`join` com `{public:true, mode:"ffa", band: levelBand(nível)}`, depois sem banda, senão cria).
@@ -172,8 +179,7 @@ O texto que o jogador vê fica em português (no `apps/web`).
   `JogoLoader` só recomeça o jogo numa navegação a sério, nunca por esse endereço (senão: ciclo de salas novas).
 - O único 4001 é a mesma conta a entrar outra vez (`evict`); fica registado no terminal com a conta e as duas sessões.
 - Equipas e esquadrões começam em `phase: "waiting"` (`countdownMs`; à espera só se anda). Equipas: ao fim de 60 s, com menos de
-  `TEAM_MIN_PLAYERS` por lado, passa a `ffa` e manda `MSG.notice` `mode_switched`. Esquadrões: começa com 2 humanos; ao fim de 30 s
-  entra um líder bot (`bot:chefe:<equipa>`). `StreetRoom.timing` encurta as esperas nos testes.
+  `TEAM_MIN_PLAYERS` por lado, passa a `ffa` e manda `MSG.notice` `mode_switched`. `StreetRoom.timing` encurta as esperas nos testes.
 - Bots (`apps/game-server/src/rooms/bots.ts`): são `Player` com `bot=true` e `leaderId`; decidem a 10 Hz e enfiam inputs na fila.
   Ordens: `MSG.order` `{ order: "follow" | "attack" | "defend" }` (teclas 1/2/3, botões no telemóvel). Nos esquadrões as vidas
   não acabam: o bot volta 10 s depois ao lado do líder.
@@ -206,7 +212,10 @@ O texto que o jogador vê fica em português (no `apps/web`).
   IA a 10 Hz (inputs na fila, como os bots). Fora das equipas, pontuações, `teamStanding` e escolha de equipa.
 - Prender: 3 s agarrado (`ARREST_MS`; no chão ou com ≤ 20 de vida, a ≤ 1,3 m); o preso fica `out` + `arrested` (o cliente segue outro
   lutador com a câmara). Um golpe no agente solta-o. Agente KO: +25 MAKA, `XP_POLICE_KO` a quem o derrubou, reforço 20 s depois.
-  Vão-se embora passados ≥ 30 s com o MAKA < 20. Todos presos: `matchEnded` `reason: "all_arrested"`.
+  Vão-se embora passados ≥ 30 s com o MAKA < 20. Vidas limitadas: preso fica até ao fim, e todos presos = `matchEnded`
+  `reason: "all_arrested"`. Vidas infinitas (`PoliceHost.jailMs`): preso, ou derrubado por um agente, fica
+  `POLICE_JAIL_MS` (10 s) fora (`force.jail`) e volta num ponto de nascimento (`MSG.police` `release`; o `arrest` traz
+  `jailMs` e o web mostra a contagem no `OutBanner`), mesmo com a polícia já ida.
 - **Níveis** (`policeTierFor`, pontos de alvoroço: agente KO = 1, cada 10 s com MAKA a 100% = 1): 1 Polícia, 2 SIC
   (≥ 4 pontos, 1 a cada 15 s nos 100%; 40% com a 38, à paisana), 3 Militares (≥ 8; todos armados, 70% AK; verde tropa). Ao subir chegam
   `POLICE_ESCALATE_SPAWN` agentes; `Player.policeTier`, `state.policeTier`. Os armados disparam (mesmo motor dos
@@ -300,6 +309,14 @@ para o cookie ir sempre para a api (abrir por localhost ou pelo IP da rede dá o
 ## Sons
 - Sintetizados em `apps/web/src/lib/fx.ts` (pancadas, sirene, tiros, buzina) e a multidão `playCrowd("wooo" | "ooh" | "panic")`
   (KO, pancada grande, tiros por perto).
+- Música (`lib/music.ts`): no menu, `public/sounds/musica/musica-1..3.mp3`, por ordem ao calhas (nunca a mesma
+  duas vezes seguidas, nem a última da visita anterior, `maka_music_last`; as que faltam saltam-se). Começa no splash (`components/ui/SplashScreen.tsx`,
+  no layout: o browser só toca som depois de um toque). Na partida toca o suspense sintetizado (`lib/suspense.ts`:
+  som grave, coração, relógio, baixo; a intensidade segue o MAKA, a polícia e o tempo; cala-se no fim):
+  `enterGameMusic` ao entrar na sala, `leaveGameMusic` ao sair (espera 1,5 s, para o "Novo jogo" não trazer a do
+  menu pelo meio; depois volta a da pasta, outra ao calhas). `setMusicMood` e `duckMusic` (frases, sirenes, multidão)
+  valem para as duas. Liga/desliga: `MusicToggle` (barra de cima do menu) e o botão "Música" do HUD, o mesmo estado
+  (`useMusicEnabled`, `subscribeMusic`).
 - Frases gravadas (`lib/voice.ts`, `playVoice(momento)`): `public/sounds/voz/<momento>-N.mp3` (N = 1..4, seguidos; o que
   faltar fica em silêncio). Lista dos momentos e o que dizer: `public/sounds/voz/LEIA-ME.md`.
 
@@ -337,6 +354,35 @@ para o cookie ir sempre para a api (abrir por localhost ou pelo IP da rede dá o
 - Ao mudar o `Player` do `StreetState.ts`, mudar também o `PlayerStateSchema` em `packages/shared/src/player.ts`.
 - Comentários e mensagens de erro para pessoas em português; identificadores em inglês.
 - Não meter segredos no git (`.env` está no gitignore; usar `.env.example`).
+
+## Publicação (produção)
+- Guia passo a passo: `deploy/LEIA-ME.md`. Domínio `makaonline.ao` (DNS no cPanel da urbhost, sem Cloudflare).
+- Site: AWS Amplify em `www.makaonline.ao` (`amplify.yml` na raiz: monorepo `apps/web`, Node 22, pnpm com
+  `node-linker=hoisted` só na build). Variáveis: `NEXT_PUBLIC_API_URL=https://api.makaonline.ao`,
+  `NEXT_PUBLIC_COLYSEUS_URL=https://jogo.makaonline.ao`.
+- Servidores: um EC2 em af-south-1 com `deploy/docker-compose.yml` (uma imagem `deploy/Dockerfile` para a api e o
+  game-server, Postgres, Redis, Caddy com https automático para `api.` e `jogo.`, cópia diária da base de dados em
+  `deploy/backups`). A api aplica as migrações ao arrancar. Actualizar: `deploy/atualizar.sh` no EC2.
+- `makaonline.ao` (sem www) fica na urbhost (o email e o cPanel dependem dele) e reencaminha para `www` no cPanel.
+- Site e api no mesmo domínio: o cookie `SameSite=Lax` vai nos pedidos (também no iPhone).
+
+## Fila de espera e protecções
+- **Fila** (`apps/game-server/src/admission.ts`, contrato em `packages/shared/src/queue.ts`): o `LoadMonitor` mede a cada
+  segundo o processador (event loop, média de 5 s, `MAX_CPU` 0,85; volta a abrir abaixo de 0,70), a memória do processo
+  (`MAX_RSS_MB`), a memória livre da máquina (`MIN_FREE_MEM_MB`), o Redis (`INFO memory`, > 90% do `maxmemory`) e a
+  lotação (`MAX_ROOMS`, `MAX_PLAYERS_TOTAL`; `occupancy`, contada pela `StreetRoom`). Cheio: o `onAuth` recusa com
+  `ServerError(SERVER_BUSY_CODE, "server_busy:{position,total}")`; o web (`GameClient`, `ServerQueue.tsx`) volta a tentar
+  a cada `QUEUE_POLL_MS` com o mesmo `queueId` (opção de entrada). Fila por ordem de chegada, uma por conta, sai quem não
+  pergunta há `QUEUE_STALE_MS`; ao abrir entram 4 a cada 2 s, com passe de 30 s. Quem já joga nunca é afectado.
+  Testes: `test/admission.test.ts` (`StreetRoom.load`/`admission`/`limits` trocam-se nos testes).
+- Sala: `maxMessagesPerSecond = 120` (o browser manda ~21/s; acima é desligado), no máximo 3 sessões por conta em todas
+  as salas (`too_many_sessions`), WebSocket com 4 KB por mensagem (por omissão do transporte).
+- api: limite por IP (`src/rateLimit.ts`, `RATE_RULES`, 429 + Retry-After; largos por causa do CGNAT das operadoras;
+  desligado nos testes salvo `rateLimit: true`), corpo até 64 KB, `trustProxy` só no 1.º salto (o Caddy), `/ws` só
+  aceita o Origin do site, até 5 ligações por conta e um sinal de vida a cada 5 s.
+- Produção: `/internal/*` fechado no Caddy (o game-server usa a rede interna), cabeçalhos de segurança (Caddy e
+  `next.config.ts`), contentores sem root (`USER node`), tectos de memória por serviço, Redis com `maxmemory 128mb`
+  `volatile-lru` (todas as chaves têm validade).
 
 ## Ainda por fazer (backend)
 - Contas Google ou telefone (o convidado que cria conta fica com a mesma linha Player).

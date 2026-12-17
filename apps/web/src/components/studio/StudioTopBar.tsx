@@ -14,6 +14,7 @@ import {
   UserIcon,
 } from "@/components/icons/MakaIcons";
 import { TEAM_META } from "@/lib/playerSession";
+import { MusicToggle } from "@/components/ui/MusicToggle";
 
 export type StudioNavId = "jogar" | "avatares" | "balneario" | "salas" | "grupos" | "amigos" | "rankings" | "perfil" | "ajuda";
 
@@ -102,6 +103,8 @@ export function StudioTopBar({
             <span className="text-white/40">·</span>
             <span className="text-white/85">{xp.toLocaleString("pt-PT")} XP</span>
           </div>
+
+          <MusicToggle />
 
           <button
             type="button"

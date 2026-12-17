@@ -84,6 +84,8 @@ export const StreetStateSchema = z.object({
   firearms: z.boolean(),
   policeActive: z.boolean(),
   policeTier: z.int().min(0).max(3),
+  /** vidas infinitas (cai-se e volta-se; a partida dura sempre os 5 minutos) */
+  infiniteLives: z.boolean(),
   /** id do PROCURADO ("" sem polícia) */
   wantedId: z.string(),
   /** contagem antes de começar (phase = "waiting"), em ms */

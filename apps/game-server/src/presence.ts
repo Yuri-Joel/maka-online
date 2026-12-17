@@ -42,3 +42,13 @@ export function clearMatch(uid: string, marker: string): void {
     })
     .catch(() => {});
 }
+
+/** Memória usada do Redis a dividir pelo limite (maxmemory); null sem Redis ou sem limite. Para a fila de espera. */
+export async function redisMemoryRatio(): Promise<number | null> {
+  const r = client();
+  if (!r) return null;
+  const info = await r.info("memory");
+  const used = Number(/used_memory:(\d+)/.exec(info)?.[1]);
+  const max = Number(/maxmemory:(\d+)/.exec(info)?.[1]);
+  return used > 0 && max > 0 ? used / max : null;
+}

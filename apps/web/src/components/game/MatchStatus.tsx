@@ -46,7 +46,9 @@ export function MatchStatus({ mode, phase, countdownS, teamSize, counts, score }
             </p>
           ) : (
             <p className="text-xs font-bold text-candongueiro-white/80">
-              À espera do adversário. Se não aparecer, entra um líder bot.
+              {mode === "squads"
+                ? "À espera de mais jogadores (até 4). Se ninguém vier, entra um líder bot."
+                : "À espera do adversário. Se não aparecer, entra um líder bot."}
             </p>
           )}
         </div>
@@ -59,7 +61,7 @@ export function MatchStatus({ mode, phase, countdownS, teamSize, counts, score }
   return (
     <div className="pointer-events-none fixed inset-x-0 top-[8.5rem] z-10 flex flex-col items-center gap-1 px-3">
       <div className={`${chip} flex items-center gap-3 text-xs font-extrabold text-candongueiro-white`}>
-        {mode === "ffa" ? (
+        {mode !== "team" ? (
           <>
             <span className="text-accent-yellow">Os teus KOs: {score.mine}</span>
             {score.top.slice(0, 3).map((t, i) => (
@@ -68,6 +70,7 @@ export function MatchStatus({ mode, phase, countdownS, teamSize, counts, score }
                 {i + 1}º {t.name} {t.kos}
               </span>
             ))}
+            {mode === "squads" && <span className="hidden text-candongueiro-white/60 md:inline">· 1 Segue-me 2 Ataca 3 Defende</span>}
           </>
         ) : (
           <>
@@ -75,7 +78,6 @@ export function MatchStatus({ mode, phase, countdownS, teamSize, counts, score }
             <span className="text-candongueiro-white/60">KOs</span>
             <span style={{ color: "#60a5fa" }}>{score.blue} Azul</span>
             <span className="text-accent-yellow">· teus {score.mine}</span>
-            {mode === "squads" && <span className="hidden text-candongueiro-white/60 md:inline">· 1 Segue-me 2 Ataca 3 Defende</span>}
           </>
         )}
       </div>

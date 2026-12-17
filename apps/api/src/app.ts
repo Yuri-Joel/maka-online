@@ -24,6 +24,7 @@ import { registerFriends, type FriendRepo } from "./friends";
 import type { PresenceStore } from "./presence";
 import { registerFeedback, type Mailer } from "./feedback";
 import { registerRankings, type StatsRepo } from "./rankings";
+import { registerRateLimit } from "./rateLimit";
 import { NICKNAME_TAKEN, avatarOf, randomGuestNickname, toPublic, type PlayerRecord, type PlayerRepo } from "./players";
 
 const TOKEN_MAX_AGE_S = 60 * 60 * 24 * 30; // 30 dias
@@ -41,10 +42,15 @@ export interface AppDeps {
   logger?: boolean;
   /** relógio (os testes dos rankings da semana trocam-no) */
   now?: () => Date;
+  /** limite de pedidos por IP (rateLimit.ts); desligado por omissão nos testes */
+  rateLimit?: boolean;
 }
 
-export async function buildApp({ env, players, friends, presence, stats, crews, mailer, logger = true, now }: AppDeps): Promise<FastifyInstance> {
-  const app = Fastify({ logger, trustProxy: true });
+export async function buildApp({ env, players, friends, presence, stats, crews, mailer, logger = true, now, rateLimit = env.NODE_ENV !== "test" }: AppDeps): Promise<FastifyInstance> {
+  // trustProxy: só o 1.º salto (o Caddy à frente) (o IP do jogador é o último do X-Forwarded-For, o que o Caddy escreve);
+  // os pedidos são pequenos (o maior é a aparência): 64 KB chega e corta abusos
+  const app = Fastify({ logger, trustProxy: (_addr: string, hop: number) => hop < 1, bodyLimit: 64 * 1024 });
+  if (rateLimit) registerRateLimit(app);
 
   await app.register(cookie);
   const allowed = env.WEB_ORIGIN.split(",").map((s) => s.trim());
@@ -57,7 +63,16 @@ export async function buildApp({ env, players, friends, presence, stats, crews, 
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
 
-  await app.register(websocket);
+  // tempo real: o browser só manda sinais de vida (poucos bytes)
+  await app.register(websocket, { options: { maxPayload: 4 * 1024 } });
+  // WebSocket com o cookie: só a partir do site (outro site não abre o tempo real em nome do jogador)
+  app.addHook("onRequest", async (req, reply) => {
+    if (!req.url.startsWith("/ws")) return;
+    const origin = req.headers.origin;
+    if (origin && !allowed.includes(origin) && !(env.NODE_ENV === "development" && isLanDevOrigin(origin))) {
+      return reply.code(403).send({ error: "forbidden_origin" });
+    }
+  });
   await registerFriends(app, { friends, presence, readClaims });
   await registerRankings(app, { stats, players, secret: env.JWT_SECRET, readClaims, now });
   await registerCrews(app, { crews, friends, presence, readClaims });

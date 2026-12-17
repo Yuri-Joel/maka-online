@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, Bungee } from "next/font/google";
 import { ServiceWorker } from "@/components/pwa/ServiceWorker";
 import { SocialToasts } from "@/components/social/SocialToasts";
+import { SplashScreen } from "@/components/ui/SplashScreen";
 import "./globals.css";
 
 const bungee = Bungee({
@@ -50,6 +51,7 @@ export default function RootLayout({
         {children}
         <SocialToasts />
         <ServiceWorker />
+        <SplashScreen />
       </body>
     </html>
   );

@@ -14,6 +14,7 @@ import {
   POLICE_ESCALATE_HEAT_EVERY_MS,
   POLICE_ESCALATE_SPAWN,
   POLICE_TIER_AT,
+  POLICE_JAIL_MS,
   RESCUE_HP,
   TICK_MS,
   XP_POLICE_KO,
@@ -25,7 +26,7 @@ import {
 import { MapSchema } from "@colyseus/schema";
 import { Player, Vehicle, WeaponDrop } from "../src/rooms/StreetState";
 import { addBot, createBots, tickBots } from "../src/rooms/bots";
-import { createPolice, tickPolice, type PoliceForce } from "../src/rooms/police";
+import { createPolice, tickPolice, type PoliceForce, type PoliceHost } from "../src/rooms/police";
 import { creditKos, newRuntime, teamStanding, tickWorld, type PlayerRuntime, type World } from "../src/rooms/sim";
 
 function seeded(seed: number) {
@@ -46,7 +47,7 @@ function setup(n: number, map: MapDef = BAIRRO_MAP, at = (i: number) => ({ x: -6
   const force = createPolice(seeded(3));
   let heat = 0;
   const messages: PoliceMessage[] = [];
-  const host = {
+  const host: PoliceHost = {
     players,
     vehicles,
     map,
@@ -178,6 +179,53 @@ describe("polícia", () => {
     expect(victim.lives).toBe(Math.max(1, lives));
     expect(Math.hypot(victim.x - cop.x, victim.z - cop.z)).toBeLessThan(4);
     expect(s.messages.find((m) => m.type === "rescue")).toMatchObject({ attackerId: "p1", freed: ["p0"] });
+  });
+
+  it("vidas infinitas: preso fica 10 s fora e volta com a vida cheia (mesmo com a polícia já ida)", () => {
+    const s = setup(3, FILA_MAP, (i) => ({ x: i * 10, z: 0 }));
+    s.host.jailMs = POLICE_JAIL_MS;
+    s.setHeat(100);
+    s.tick();
+    s.setHeat(99);
+    const cop = s.officers()[0]!;
+    const victim = s.players.get("p0")!;
+    const vrt = s.runtime.get("p0")!;
+    vrt.downUntil = s.world.nowMs + 5000;
+    vrt.respawnPending = true;
+    for (let t = 0; t < (ARREST_MS + 800) / TICK_MS && !victim.arrested; t++) {
+      Object.assign(cop, { x: victim.x, z: victim.z + 1 });
+      s.tick();
+    }
+    expect(victim.arrested).toBe(true);
+    expect(s.messages.find((m) => m.type === "arrest")).toMatchObject({ targetId: "p0", jailMs: POLICE_JAIL_MS });
+    const at = s.world.nowMs;
+    // a polícia vai-se embora logo a seguir: o preso volta na mesma
+    s.setHeat(0);
+    while (s.world.nowMs - at < POLICE_JAIL_MS - TICK_MS) {
+      s.tick();
+      expect(victim.out).toBe(true);
+    }
+    s.tick();
+    s.tick();
+    expect(victim.arrested).toBe(false);
+    expect(victim.out).toBe(false);
+    expect(victim.hp).toBe(100);
+    expect(s.messages.find((m) => m.type === "release")).toMatchObject({ freed: ["p0"] });
+  });
+
+  it("vidas infinitas: perder uma vida às mãos de um agente leva-o logo preso", () => {
+    const s = setup(3, FILA_MAP, (i) => ({ x: i * 10, z: 0 }));
+    s.host.jailMs = POLICE_JAIL_MS;
+    s.setHeat(100);
+    s.tick();
+    const cop = s.officers()[0]!;
+    const victim = s.players.get("p1")!;
+    s.world.events.push({ attackerId: cop.id, targetId: "p1", kind: "punch_r", damage: 30, blocked: false, lifeLost: true, eliminated: false, x: victim.x, z: victim.z });
+    s.tick();
+    expect(victim.arrested).toBe(true);
+    expect(victim.out).toBe(true);
+    for (let t = 0; t < POLICE_JAIL_MS / TICK_MS + 2; t++) s.tick();
+    expect(victim.out).toBe(false);
   });
 
   it("muito alvoroço: sobe para SIC e depois militares, todos armados, e os armados disparam", () => {

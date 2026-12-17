@@ -5,7 +5,7 @@
  */
 import { crewColor, isFreeForAll, type MatchEndedMessage, type Team } from "@maka/shared";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { friendActions } from "@/lib/api";
 import { TEAM_META } from "@/lib/playerSession";
 
@@ -61,7 +61,9 @@ export function MatchOverlay({ overlay }: { overlay: Overlay }) {
       : msg.winner === "player"
         ? `Ganhou: ${winnerName ?? "?"}`
         : msg.winner === "crew"
-          ? `Ganhou o grupo: ${msg.winnerCrew ?? "?"}`
+          ? msg.mode === "squads"
+            ? `Ganhou o esquadrão de ${msg.winnerCrew ?? "?"}`
+            : `Ganhou o grupo: ${msg.winnerCrew ?? "?"}`
           : `Ganhou: ${TEAM_META[msg.winner].label}`;
   const reasonText =
     msg.reason === "time_up"
@@ -169,7 +171,34 @@ function Scoreboard({ msg, myId, myUid }: { msg: MatchEndedMessage; myId: string
 }
 
 /** Faixa no topo para o jogador eliminado (continua a ver a partida). */
-export function OutBanner({ arrested = false, watching }: { arrested?: boolean; watching?: string }) {
+export function OutBanner({
+  arrested = false,
+  watching,
+  backAt,
+}: {
+  arrested?: boolean;
+  watching?: string;
+  /** vidas infinitas: quando volta ao jogo (Date.now()) */
+  backAt?: number | null;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!backAt) return;
+    const t = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(t);
+  }, [backAt]);
+  const backInS = backAt ? Math.ceil((backAt - now) / 1000) : undefined;
+  if (arrested && backInS !== undefined) {
+    return (
+      <div className="pointer-events-none absolute left-1/2 top-48 z-30 -translate-x-1/2 rounded-xl border-2 border-accent-red bg-candongueiro-navy/90 px-4 py-2 text-center">
+        <p className="font-display text-xl tracking-wider text-accent-red">Foste preso</p>
+        <p className="text-xs font-bold text-candongueiro-white/80">
+          Voltas ao jogo daqui a <span className="font-display text-accent-yellow">{Math.max(0, backInS)} s</span>.
+          {watching ? ` Estás a ver ${watching}.` : ""}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="pointer-events-none absolute left-1/2 top-48 z-30 -translate-x-1/2 rounded-xl border-2 border-accent-red bg-candongueiro-navy/90 px-4 py-2 text-center">
       <p className="font-display text-xl tracking-wider text-accent-red">{arrested ? "Foste preso" : "Estás fora"}</p>

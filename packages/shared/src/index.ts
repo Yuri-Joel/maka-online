@@ -24,3 +24,4 @@ export * from "./crowd";
 export * from "./ball";
 export * from "./crews";
 export * from "./feedback";
+export * from "./queue";

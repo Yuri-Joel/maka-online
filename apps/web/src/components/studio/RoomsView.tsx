@@ -33,14 +33,14 @@ import { useStudioProfile } from "@/lib/useStudioProfile";
 const MODE_SHORT: Record<GameMode, string> = {
   team: "Equipas",
   ffa: "Todos contra todos (grupos)",
-  squads: "1 contra 1 + bots",
+  squads: "Até 4 jogadores + bots",
   crews: "Grupo contra grupo",
 };
 
 const MODE_HELP: Record<GameMode, string> = {
   team: `Vermelho contra azul. Começa ao fim de 60 s; com menos de ${TEAM_MIN_PLAYERS} por equipa, passa a todos contra todos.`,
   ffa: "Até 12. Quem é do mesmo grupo luta do mesmo lado; o resto é rival. Ganha o lado com mais KOs em 5 minutos.",
-  squads: "Dois jogadores, cada um com o seu esquadrão de bots. Teclas 1, 2 e 3 dão ordens.",
+  squads: "Até 4 jogadores, cada um com o seu esquadrão de bots, todos contra todos. Teclas 1, 2 e 3 dão ordens.",
   crews: "Modo amigos: cada um joga pelo seu grupo (escolhe-o em Grupos). Começa com pelo menos 2 grupos de 2 jogadores; os grupos podem ser desiguais. Ganha o grupo com mais KOs.",
 };
 

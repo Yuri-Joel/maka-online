@@ -142,4 +142,6 @@ export function policeTierFor(points: number): PoliceTier {
 // Quem é preso fica à guarda do agente que o prendeu. Se esse agente for posto KO (por qualquer um),
 // os presos dele voltam ao jogo, ali ao lado, com RESCUE_HP de energia e as vidas que tinham (pelo menos 1).
 export const RESCUE_HP = 50;
+/** vidas infinitas: preso (ou derrubado pela polícia) fica este tempo fora e volta num ponto de nascimento */
+export const POLICE_JAIL_MS = 10_000;
 export const RESCUE_INVULN_MS = 2_000;
