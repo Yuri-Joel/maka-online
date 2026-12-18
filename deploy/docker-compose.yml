@@ -1,10 +1,10 @@
 # Produção no EC2: tudo na mesma máquina.
-#   Caddy (https automático): api.DOMAIN → api (:4100), jogo.DOMAIN → game-server (:2567); Postgres, Redis e
-#   cópias de segurança diárias. O site (www) está no Amplify; o domínio sem www fica na urbhost.
+#   Caddy (https automático): WEB_HOST → site (:3000, www. reencaminha para lá), API_HOST → api (:4100),
+#   GAME_HOST → game-server (:2567); Postgres, Redis e cópias de segurança diárias.
 # Uso (nesta pasta):  cp .env.example .env  (e preencher)  →  docker compose up -d --build
 #
-# Memória (t3.small = 2 GB + 2 GB de swap): cada serviço tem um tecto (mem_limit), para um não deitar abaixo os
-# outros. O game-server mede o processador e a memória (e o Redis) e, cheio, põe quem chega numa fila
+# Memória (m7i-flex.large = 8 GB + 2 GB de swap): cada serviço tem um tecto (mem_limit), para um não deitar abaixo
+# os outros. O game-server mede o processador e a memória (e o Redis) e, cheio, põe quem chega numa fila
 # (apps/game-server/src/admission.ts); MAX_ROOMS / MAX_PLAYERS_TOTAL no .env mudam a lotação.
 name: maka
 
@@ -17,7 +17,7 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
-    mem_limit: 384m
+    mem_limit: 768m
     environment:
       POSTGRES_USER: maka
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta o POSTGRES_PASSWORD no .env}
@@ -43,17 +43,19 @@ services:
 
   api:
     build: { context: .., dockerfile: deploy/Dockerfile }
-    image: maka-backend
+    # a api e o jogo vêm do mesmo Dockerfile; nomes diferentes porque o Docker não grava os dois ao mesmo tempo
+    image: maka-api
     restart: unless-stopped
     # aplica as migrações da base de dados antes de arrancar
     command: ["sh", "-c", "pnpm --filter @maka/api db:deploy && node apps/api/dist/index.js"]
-    mem_limit: 384m
+    mem_limit: 512m
     environment:
       <<: *backend-env
       PORT: "4100"
-      NODE_OPTIONS: --max-old-space-size=256
+      NODE_OPTIONS: --max-old-space-size=384
       DATABASE_URL: postgresql://maka:${POSTGRES_PASSWORD}@postgres:5432/maka
-      WEB_ORIGIN: https://www.${DOMAIN:?falta o DOMAIN no .env},https://${DOMAIN}
+      # o endereço do site: só ele pode usar a api com o login do jogador (vários: separados por vírgula)
+      WEB_ORIGIN: ${WEB_ORIGIN:?falta o WEB_ORIGIN no .env}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       FEEDBACK_EMAIL_TO: ${FEEDBACK_EMAIL_TO:-}
       FEEDBACK_EMAIL_FROM: ${FEEDBACK_EMAIL_FROM:-Maka Online <onboarding@resend.dev>}
@@ -63,16 +65,16 @@ services:
 
   game:
     build: { context: .., dockerfile: deploy/Dockerfile }
-    image: maka-backend
+    image: maka-game
     restart: unless-stopped
     command: ["node", "apps/game-server/dist/index.js"]
-    mem_limit: 1g
+    mem_limit: 2g
     environment:
       <<: *backend-env
       PORT: "2567"
-      NODE_OPTIONS: --max-old-space-size=700
+      NODE_OPTIONS: --max-old-space-size=1400
       # fila de espera: acima disto quem chega espera a vez (o processador e a memória livre medem-se sozinhos)
-      MAX_RSS_MB: "800"
+      MAX_RSS_MB: "1600"
       MAX_ROOMS: ${MAX_ROOMS:-60}
       MAX_PLAYERS_TOTAL: ${MAX_PLAYERS_TOTAL:-300}
       # resultado das partidas (XP, rankings): pela rede interna, sem sair da máquina
@@ -81,18 +83,34 @@ services:
       api: { condition: service_started }
       redis: { condition: service_healthy }
 
+  # o site (Next.js). Os endereços da api e do jogo ficam gravados nele ao construir a imagem.
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://${API_HOST}
+        NEXT_PUBLIC_COLYSEUS_URL: https://${GAME_HOST}
+    image: maka-web
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=512
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
     mem_limit: 128m
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
-      DOMAIN: ${DOMAIN}
+      WEB_HOST: ${WEB_HOST:?falta o WEB_HOST no .env}
+      API_HOST: ${API_HOST:?falta o API_HOST no .env}
+      GAME_HOST: ${GAME_HOST:?falta o GAME_HOST no .env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    depends_on: [api, game]
+    depends_on: [web, api, game]
 
   # cópia da base de dados uma vez por dia, guarda 14 dias (em deploy/backups, na própria máquina)
   backup:

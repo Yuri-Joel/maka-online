@@ -1,7 +1,14 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
+/**
+ * MAKA_STANDALONE=1 (a imagem deploy/web.Dockerfile, no EC2): gera um servidor Node que corre sozinho
+ * (.next/standalone), com o packages/shared incluído (por isso a raiz do monorepo). Sem isso: build normal.
+ */
+const standalone = process.env.MAKA_STANDALONE === "1";
+
 const nextConfig: NextConfig = {
-  /* config options here */
+  ...(standalone ? { output: "standalone" as const, outputFileTracingRoot: path.join(import.meta.dirname, "../..") } : {}),
   transpilePackages: ["@maka/shared"],
   poweredByHeader: false,
   // segurança básica em todas as páginas: não se mete o jogo dentro de outro site (cliques enganados),

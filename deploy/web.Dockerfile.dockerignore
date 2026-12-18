@@ -1,0 +1,16 @@
+# Só para a imagem do site (deploy/web.Dockerfile): aqui o apps/web vai inteiro, sem o que é do computador.
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/.env
+**/.env.*
+!**/.env.example
+**/*.tsbuildinfo
+apps/api
+apps/game-server
+tools
+docs
+deploy
+.git
+*.pem

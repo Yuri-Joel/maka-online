@@ -1,14 +1,14 @@
-# AWS Amplify Hosting: o site (apps/web, Next.js) deste monorepo pnpm.
-# Na consola do Amplify: "My app is a monorepo", pasta apps/web (isso cria AMPLIFY_MONOREPO_APP_ROOT=apps/web).
-# Variáveis de ambiente a pôr na consola (Hosting → Environment variables):
-#   NEXT_PUBLIC_API_URL=https://api.makaonline.ao
-#   NEXT_PUBLIC_COLYSEUS_URL=https://jogo.makaonline.ao
+# AWS Amplify Hosting: o site (apps/web, Next.js com servidor) deste monorepo pnpm.
+# Na consola do Amplify: "A minha app é um monorepo", pasta apps/web (isso cria AMPLIFY_MONOREPO_APP_ROOT=apps/web).
+# O Amplify tem de ver o Next.js na pasta da app (apps/web/package.json) para a tratar como Next.js com servidor
+# (WEB_COMPUTE); por isso os comandos correm dentro de apps/web (sem buildPath) e a saída é .next dessa pasta.
+# Variáveis de ambiente a pôr na consola (Hospedagem → Variáveis de ambiente):
+#   NEXT_PUBLIC_API_URL=https://apilabs2.suez.ao
+#   NEXT_PUBLIC_COLYSEUS_URL=https://jogolabs2.suez.ao
 version: 1
 applications:
   - appRoot: apps/web
     frontend:
-      # instala e constrói a partir da raiz do repositório (o web precisa do packages/shared)
-      buildPath: /
       phases:
         preBuild:
           commands:
@@ -16,16 +16,19 @@ applications:
             - nvm use 22
             - node --version
             - npm install -g pnpm@10.26.2
-            # o Amplify exige esta forma de instalar com pnpm; só aqui, para não mudar o projecto no computador
-            - echo "node-linker=hoisted" >> .npmrc
+            # o Amplify exige as dependências "hoisted" com pnpm; vai para o .npmrc da raiz do monorepo e só na build
+            # (o computador de quem programa fica como está)
+            - echo "node-linker=hoisted" >> ../../.npmrc
+            # só o site e o que ele usa (packages/shared); o pnpm encontra a raiz do monorepo sozinho
             - pnpm install --frozen-lockfile --filter "web..."
         build:
           commands:
-            - pnpm --filter web build
+            - pnpm run build
       artifacts:
-        baseDirectory: apps/web/.next
+        baseDirectory: .next
         files:
           - "**/*"
       cache:
         paths:
           - node_modules/**/*
+          - .next/cache/**/*

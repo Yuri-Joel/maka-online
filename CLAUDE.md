@@ -356,14 +356,15 @@ para o cookie ir sempre para a api (abrir por localhost ou pelo IP da rede dá o
 - Não meter segredos no git (`.env` está no gitignore; usar `.env.example`).
 
 ## Publicação (produção)
-- Guia passo a passo: `deploy/LEIA-ME.md`. Domínio `makaonline.ao` (DNS no cPanel da urbhost, sem Cloudflare).
-- Site: AWS Amplify em `www.makaonline.ao` (`amplify.yml` na raiz: monorepo `apps/web`, Node 22, pnpm com
-  `node-linker=hoisted` só na build). Variáveis: `NEXT_PUBLIC_API_URL=https://api.makaonline.ao`,
-  `NEXT_PUBLIC_COLYSEUS_URL=https://jogo.makaonline.ao`.
-- Servidores: um EC2 em af-south-1 com `deploy/docker-compose.yml` (uma imagem `deploy/Dockerfile` para a api e o
-  game-server, Postgres, Redis, Caddy com https automático para `api.` e `jogo.`, cópia diária da base de dados em
-  `deploy/backups`). A api aplica as migrações ao arrancar. Actualizar: `deploy/atualizar.sh` no EC2.
-- `makaonline.ao` (sem www) fica na urbhost (o email e o cPanel dependem dele) e reencaminha para `www` no cPanel.
+- Guia passo a passo: `deploy/LEIA-ME.md`. Domínio `suez.ao` (DNS na Cloudflare, registos em "DNS only").
+- Tudo num EC2 em eu-north-1 (IP elástico `13.60.255.148`, 2 vCPU, 8 GB) com `deploy/docker-compose.yml`:
+  o site (`deploy/web.Dockerfile`, Next em `output: "standalone"` com `MAKA_STANDALONE=1`; os `NEXT_PUBLIC_*`
+  gravam-se ao construir, a partir de `API_HOST`/`GAME_HOST`), a api e o game-server (`deploy/Dockerfile`, imagens
+  `maka-api`/`maka-game`), Postgres, Redis, Caddy com https automático para `WEB_HOST` (o `www.` reencaminha),
+  `API_HOST` e `GAME_HOST`, e cópia diária da base de dados em `deploy/backups`. Endereços e segredos no
+  `deploy/.env` do servidor (`WEB_HOST`, `API_HOST`, `GAME_HOST`, `WEB_ORIGIN`, `POSTGRES_PASSWORD`, `JWT_SECRET`).
+  A api aplica as migrações ao arrancar. Actualizar a partir do Mac: `deploy/enviar.sh` (rsync sem segredos + rebuild).
+- O `amplify.yml` ficou de quando o site estava no Amplify (já não se usa).
 - Site e api no mesmo domínio: o cookie `SameSite=Lax` vai nos pedidos (também no iPhone).
 
 ## Fila de espera e protecções
